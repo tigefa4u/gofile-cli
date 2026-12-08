@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import mimetypes
+import string
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -32,6 +34,30 @@ class GofileError(Exception):
         # Printing both yields "error-notPremium: error-notPremium".
         detail = status if not message or message == status else f"{status}: {message}"
         super().__init__(detail)
+        self._retry_after: float | None = None
+
+    @property
+    def retry_after(self) -> float | None:
+        """Seconds to wait before retrying, if the API signalled it.
+
+        `error-rateLimit` answers 429 with a `Retry-After` header; nothing else
+        carries a retry hint.
+        """
+        return self._retry_after
+
+
+def password_hash(value: str) -> str:
+    """Return the SHA-256 hex the API expects for folder passwords.
+
+    The docs: clients conventionally store the SHA-256 hex of the plaintext,
+    and send that hash as the `password` parameter. A 64-character hex string
+    is treated as an already-hashed value so values read back from the API, or
+    hashed by another tool, are not hashed twice. Hex is case-insensitive, so
+    an uppercase digest passes through unchanged too.
+    """
+    if len(value) == 64 and all(c in string.hexdigits for c in value):
+        return value
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def _read_payload(resp) -> dict[str, Any]:
@@ -58,8 +84,30 @@ def _parse_response(resp) -> tuple[Any, Any]:
     return payload.get("data"), payload.get("metadata")
 
 
+def _retry_after_seconds(exc: urllib.error.HTTPError) -> float | None:
+    """Read a numeric `Retry-After` header; HTTP-date values are ignored.
+
+    A wrong date interpretation would be worse than no hint, so only a plain
+    number of seconds is honoured.
+    """
+    try:
+        raw = exc.headers.get("Retry-After") if exc.headers else None
+    except AttributeError, TypeError:
+        return None
+    if not raw:
+        return None
+    try:
+        value = float(raw.strip())
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
 def _from_transport(
-    exc: urllib.error.HTTPError | urllib.error.URLError | OSError | http.client.HTTPException,
+    exc: urllib.error.HTTPError
+    | urllib.error.URLError
+    | OSError
+    | http.client.HTTPException,
 ) -> GofileError:
     """Map a low-level failure to GofileError.
 
@@ -67,23 +115,28 @@ def _from_transport(
     (TimeoutError included), which urlopen does not wrap in URLError.
     """
     if isinstance(exc, urllib.error.HTTPError):
+        retry_after = _retry_after_seconds(exc)
         try:
             err_payload = json.loads(exc.read().decode("utf-8", errors="replace"))
         except ValueError:
-            return GofileError("error-http", str(exc), exc.code)
+            err_payload = None
         if not isinstance(err_payload, dict):
-            return GofileError("error-http", str(exc), exc.code)
-        return GofileError(
-            err_payload.get("status") or "error-http",
-            err_payload.get("message"),
-            exc.code,
-        )
+            # Non-JSON body (proxy page, truncated response): still keep the
+            # retry hint, which is what a 429 with HTML needs.
+            err = GofileError("error-http", str(exc), exc.code)
+        else:
+            err = GofileError(
+                err_payload.get("status") or "error-http",
+                err_payload.get("message"),
+                exc.code,
+            )
+        err._retry_after = retry_after
+        return err
     if isinstance(exc, urllib.error.URLError):
         return GofileError("error-network", str(exc.reason))
     if isinstance(exc, TimeoutError):
         return GofileError("error-timeout", str(exc) or "request timed out")
     return GofileError("error-network", str(exc))
-
 
 
 def _request(
@@ -198,7 +251,7 @@ def get_content(
     timeout: float = 30.0,
 ) -> tuple[Any, Any]:
     params = {
-        "password": password,
+        "password": password_hash(password) if password else None,
         "page": page,
         "pageSize": page_size,
         "sortField": sort_field,
@@ -220,6 +273,11 @@ def update_content(
     token: str | None = None,
     timeout: float = 30.0,
 ) -> Any:
+    # The update endpoint is one attribute per call, so the password has to be
+    # hashed here rather than in a dedicated parameter. An empty string is the
+    # documented removal sentinel, not a password, so it goes through untouched.
+    if attribute == "password" and attribute_value:
+        attribute_value = password_hash(attribute_value)
     body: dict[str, Any] = {"attribute": attribute, "attributeValue": attribute_value}
     if delete_after_expiry is not None:
         body["deleteAfterExpiry"] = delete_after_expiry
@@ -256,7 +314,7 @@ def copy_contents(
 ) -> Any:
     body: dict[str, Any] = {"contentsId": ",".join(contents_ids), "folderId": folder_id}
     if password:
-        body["password"] = password
+        body["password"] = password_hash(password)
     data, _ = _request(
         "POST", "/contents/copy", token=token, json_body=body, timeout=timeout
     )
@@ -286,7 +344,7 @@ def import_contents(
 ) -> Any:
     body: dict[str, Any] = {"contentsId": ",".join(contents_ids)}
     if password:
-        body["password"] = password
+        body["password"] = password_hash(password)
     data, _ = _request(
         "POST", "/contents/import", token=token, json_body=body, timeout=timeout
     )
@@ -308,7 +366,7 @@ def search_contents(
         "searchedString": searched_string,
     }
     if password:
-        params["password"] = password
+        params["password"] = password_hash(password)
     if create_time_from is not None:
         params["createTimeFrom"] = create_time_from
     if create_time_to is not None:

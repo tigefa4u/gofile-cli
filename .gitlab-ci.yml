@@ -58,6 +58,14 @@ usage-spec:
     - uv run gofile-cli --usage-spec > /tmp/gofile.usage.kdl.generated
     - diff -u gofile.usage.kdl /tmp/gofile.usage.kdl.generated
 
+# Mirrors the GitHub pre-commit.ci run, so both remotes are held to one standard.
+lint:
+  stage: test
+  script:
+    - uv sync --frozen
+    - uv run ruff check .
+    - uv run ruff format --check .
+
 build:
   stage: build
   script:

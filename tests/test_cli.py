@@ -6,6 +6,7 @@ LiveUploadIntegrationTests is the only class that hits the network.
 from __future__ import annotations
 
 import http.client
+import json
 import os
 import shutil
 import subprocess
@@ -144,7 +145,9 @@ class LiveUploadIntegrationTests(unittest.TestCase):
         # skip rather than fail when none is configured.
         token = auth.resolve_token()
         if not token:
-            self.skipTest("no Gofile token configured (set GOFILE_API_TOKEN/GOFILE_TOKEN or a .env)")
+            self.skipTest(
+                "no Gofile token configured (set GOFILE_API_TOKEN/GOFILE_TOKEN or a .env)"
+            )
 
         executable = shutil.which("gofile-cli")
         self.assertIsNotNone(executable, "gofile-cli executable is required")
@@ -218,6 +221,12 @@ class _Body:
 
     def read(self) -> bytes:
         return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        return None
 
 
 class ParseResponseTests(unittest.TestCase):
@@ -339,7 +348,6 @@ class StreamingUploadTests(unittest.TestCase):
 
         self.assertIsInstance(request.data, types.GeneratorType)
 
-
         # Recompute what Content-Length must be: head + size + tail.
         head = client._multipart_head(
             boundary=request.get_header("Content-type").split("boundary=")[1],
@@ -347,9 +355,13 @@ class StreamingUploadTests(unittest.TestCase):
             content_type="application/octet-stream",
             folder_id=None,
         )
-        tail = b"\r\n" + f"--{request.get_header('Content-type').split('boundary=')[1]}--\r\n".encode()
+        tail = (
+            b"\r\n"
+            + f"--{request.get_header('Content-type').split('boundary=')[1]}--\r\n".encode()
+        )
         self.assertEqual(
-            request.get_header("Content-length"), str(len(head) + len(payload) + len(tail))
+            request.get_header("Content-length"),
+            str(len(head) + len(payload) + len(tail)),
         )
 
     def test_streamed_body_matches_in_memory_body(self) -> None:
@@ -377,31 +389,37 @@ class TransportErrorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "f.txt"
             path.write_text("x", encoding="utf-8")
-            with mock.patch(
-                "gofile_cli.client.urllib.request.urlopen",
-                side_effect=TimeoutError("timed out"),
+            with (
+                mock.patch(
+                    "gofile_cli.client.urllib.request.urlopen",
+                    side_effect=TimeoutError("timed out"),
+                ),
+                self.assertRaises(client.GofileError) as caught,
             ):
-                with self.assertRaises(client.GofileError) as caught:
-                    client.upload_file(path, token="t")
+                client.upload_file(path, token="t")
         self.assertEqual(caught.exception.status, "error-timeout")
 
     def test_dns_failure_becomes_error_network(self) -> None:
-        with mock.patch(
-            "gofile_cli.client.urllib.request.urlopen",
-            side_effect=OSError("name resolution failed"),
+        with (
+            mock.patch(
+                "gofile_cli.client.urllib.request.urlopen",
+                side_effect=OSError("name resolution failed"),
+            ),
+            self.assertRaises(client.GofileError) as caught,
         ):
-            with self.assertRaises(client.GofileError) as caught:
-                client.get_account_id(token="t")
+            client.get_account_id(token="t")
         self.assertEqual(caught.exception.status, "error-network")
 
     def test_http_exception_becomes_gofile_error(self) -> None:
 
-        with mock.patch(
-            "gofile_cli.client.urllib.request.urlopen",
-            side_effect=http.client.RemoteDisconnected("peer closed"),
+        with (
+            mock.patch(
+                "gofile_cli.client.urllib.request.urlopen",
+                side_effect=http.client.RemoteDisconnected("peer closed"),
+            ),
+            self.assertRaises(client.GofileError) as caught,
         ):
-            with self.assertRaises(client.GofileError) as caught:
-                client.get_account_id(token="t")
+            client.get_account_id(token="t")
         self.assertIn(caught.exception.status, ("error-network", "error-http"))
 
 
@@ -540,6 +558,254 @@ class UploadCommandTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertIn("unknown upload region", _captured(result))
         upload.assert_not_called()
+
+    def test_missing_parent_folder_warns_that_the_batch_can_split(self) -> None:
+        def upload(path, *, token, folder_id, region, timeout):
+            return {"name": Path(path).name, "size": 1, "downloadPage": "https://x"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.txt").write_text("a", encoding="utf-8")
+            (root / "b.txt").write_text("b", encoding="utf-8")
+            with (
+                mock.patch.dict(
+                    "gofile_cli.auth.os.environ",
+                    {"GOFILE_API_TOKEN": "real-token"},
+                    clear=True,
+                ),
+                mock.patch("gofile_cli.client.upload_file", upload),
+            ):
+                result = self.runner.invoke(
+                    cli.app, ["upload", str(root / "a.txt"), str(root / "b.txt")]
+                )
+        self.assertEqual(result.exit_code, 0, _captured(result))
+        self.assertIn("no parentFolder", _captured(result))
+        self.assertIn("different folder", _captured(result))
+
+    def test_missing_parent_folder_warns_only_once_for_a_large_batch(self) -> None:
+        def upload(path, *, token, folder_id, region, timeout):
+            return {"name": Path(path).name, "size": 1, "downloadPage": "https://x"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = []
+            for i in range(4):
+                (root / f"f{i}.txt").write_text("x", encoding="utf-8")
+                names.append(str(root / f"f{i}.txt"))
+            with (
+                mock.patch.dict(
+                    "gofile_cli.auth.os.environ",
+                    {"GOFILE_API_TOKEN": "real-token"},
+                    clear=True,
+                ),
+                mock.patch("gofile_cli.client.upload_file", upload),
+            ):
+                result = self.runner.invoke(cli.app, ["upload", *names])
+        self.assertEqual(result.exit_code, 0, _captured(result))
+        self.assertEqual(
+            (getattr(result, "stderr", None) or "").count("no parentFolder"), 1
+        )
+
+    def test_single_file_without_parent_folder_does_not_warn(self) -> None:
+        def upload(path, *, token, folder_id, region, timeout):
+            return {"name": Path(path).name, "size": 1, "downloadPage": "https://x"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.txt"
+            path.write_text("a", encoding="utf-8")
+            with (
+                mock.patch.dict(
+                    "gofile_cli.auth.os.environ",
+                    {"GOFILE_API_TOKEN": "real-token"},
+                    clear=True,
+                ),
+                mock.patch("gofile_cli.client.upload_file", upload),
+            ):
+                result = self.runner.invoke(cli.app, ["upload", str(path)])
+        self.assertEqual(result.exit_code, 0, _captured(result))
+        self.assertNotIn("parentFolder", _captured(result))
+
+    def test_explicit_folder_id_suppresses_missing_parent_folder_warning(self) -> None:
+        def upload(path, *, token, folder_id, region, timeout):
+            return {"name": Path(path).name, "size": 1, "downloadPage": "https://x"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.txt").write_text("a", encoding="utf-8")
+            (root / "b.txt").write_text("b", encoding="utf-8")
+            with (
+                mock.patch.dict(
+                    "gofile_cli.auth.os.environ",
+                    {"GOFILE_API_TOKEN": "real-token"},
+                    clear=True,
+                ),
+                mock.patch("gofile_cli.client.upload_file", upload),
+            ):
+                result = self.runner.invoke(
+                    cli.app,
+                    [
+                        "upload",
+                        str(root / "a.txt"),
+                        str(root / "b.txt"),
+                        "--folder-id",
+                        "dest",
+                    ],
+                )
+        self.assertEqual(result.exit_code, 0, _captured(result))
+        self.assertNotIn("parentFolder", _captured(result))
+
+
+class PasswordHashingTests(unittest.TestCase):
+    """The docs: clients send the SHA-256 hex of the folder password."""
+
+    def test_already_hashed_value_passes_through_unchanged(self) -> None:
+        digest = client.password_hash("hunter2")
+        self.assertEqual(len(digest), 64)
+        self.assertEqual(client.password_hash(digest), digest)
+
+    def test_password_hash_matches_known_sha256(self) -> None:
+        self.assertEqual(
+            client.password_hash("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        )
+
+    def test_uppercase_digest_passes_through_unchanged(self) -> None:
+        digest = client.password_hash("hunter2").upper()
+        self.assertEqual(client.password_hash(digest), digest)
+
+    def _wire(self, call) -> str:
+        seen: list[str] = []
+
+        def fake_urlopen(request, timeout=None):
+            seen.append(
+                request.full_url + (request.data.decode() if request.data else "")
+            )
+            return _Body(b'{"status":"ok","data":{"id":"x"}}')
+
+        with mock.patch("gofile_cli.client.urllib.request.urlopen", fake_urlopen):
+            call()
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn("hunter2", seen[0])
+        self.assertIn(client.password_hash("hunter2"), seen[0])
+        return seen[0]
+
+    def test_every_password_endpoint_hashes_on_the_wire(self) -> None:
+        calls = {
+            "get_content": lambda: client.get_content(
+                "c", token="t", password="hunter2"
+            ),
+            "update_content": lambda: client.update_content(
+                "c", "password", "hunter2", token="t"
+            ),
+            "import_contents": lambda: client.import_contents(
+                ["a"], token="t", password="hunter2"
+            ),
+            "search_contents": lambda: client.search_contents(
+                "c", "x", token="t", password="hunter2"
+            ),
+            "copy_contents": lambda: client.copy_contents(
+                ["a"], "folder", token="t", password="hunter2"
+            ),
+        }
+        for name, call in calls.items():
+            with self.subTest(endpoint=name):
+                self._wire(call)
+
+    def test_update_content_empty_password_is_the_removal_sentinel(self) -> None:
+        seen: list[str] = []
+
+        def fake_urlopen(request, timeout=None):
+            seen.append(request.data.decode())
+            return _Body(b'{"status":"ok","data":{}}')
+
+        with mock.patch("gofile_cli.client.urllib.request.urlopen", fake_urlopen):
+            client.update_content("c", "password", "", token="t")
+        body = json.loads(seen[0])
+        self.assertEqual(body["attributeValue"], "")
+        self.assertNotIn(client.password_hash(""), seen[0])
+
+    def test_update_content_leaves_other_attributes_alone(self) -> None:
+        seen: list[str] = []
+
+        def fake_urlopen(request, timeout=None):
+            seen.append(request.data.decode())
+            return _Body(b'{"status":"ok","data":{}}')
+
+        with mock.patch("gofile_cli.client.urllib.request.urlopen", fake_urlopen):
+            client.update_content("c", "name", "hunter2", token="t")
+        self.assertIn("hunter2", seen[0])
+
+
+class ErrorStatusHintTests(unittest.TestCase):
+    def _failed_with(self, exc: client.GofileError) -> str:
+        with mock.patch("typer.echo") as echo:
+            exited = cli._fail(exc)
+        self.assertEqual(exited.exit_code, 1)
+        return echo.call_args.args[0]
+
+    def test_known_status_gets_its_documented_meaning(self) -> None:
+        line = self._failed_with(client.GofileError("error-owner"))
+        self.assertIn("error-owner", line)
+        self.assertIn("belongs to another account", line)
+
+    def test_unknown_status_is_not_decorated(self) -> None:
+        self.assertEqual(
+            self._failed_with(client.GofileError("error-parse")), "Error: error-parse"
+        )
+
+    def test_rate_limit_hint_is_not_appended_twice(self) -> None:
+        exc = client.GofileError(
+            "error-rateLimit", "rate limit exceeded; back off and retry 30s"
+        )
+        exc._retry_after = 30.0
+        line = self._failed_with(exc)
+        self.assertEqual(line.count("back off and retry"), 1)
+
+    def test_rate_limit_hint_includes_retry_after(self) -> None:
+        exc = client.GofileError("error-rateLimit")
+        exc._retry_after = 30.0
+        self.assertIn("after 30s", self._failed_with(exc))
+
+
+class RetryAfterHeaderTests(unittest.TestCase):
+    def test_numeric_header_is_honoured(self) -> None:
+        headers = http.client.HTTPMessage()
+        headers["Retry-After"] = "45"
+        self.assertEqual(_http_error(429, headers).retry_after, 45.0)
+
+    def test_http_date_is_ignored(self) -> None:
+        headers = http.client.HTTPMessage()
+        headers["Retry-After"] = "Wed, 21 Oct 2026 07:28:00 GMT"
+        self.assertIsNone(_http_error(429, headers).retry_after)
+
+    def test_missing_header_is_none(self) -> None:
+        self.assertIsNone(_http_error(500, http.client.HTTPMessage()).retry_after)
+
+    def test_hint_survives_non_json_error_body(self) -> None:
+        headers = http.client.HTTPMessage()
+        headers["Retry-After"] = "20"
+        exc = _http_error(429, headers, raw=b"<html>Too Many Requests</html>")
+        self.assertEqual(exc.retry_after, 20.0)
+
+    def test_rate_limit_hint_survives_html_body(self) -> None:
+        headers = http.client.HTTPMessage()
+        headers["Retry-After"] = "20"
+        exc = _http_error(429, headers, raw=b"<html>Too Many Requests</html>")
+        with mock.patch("typer.echo") as echo:
+            cli._fail(exc)
+        self.assertIn("after 20s", echo.call_args.args[0])
+
+
+def _http_error(
+    code: int, headers, raw: bytes = b'{"status":"error-rateLimit"}'
+) -> client.GofileError:
+    import io
+    import urllib.error
+
+    exc = urllib.error.HTTPError(
+        "https://api.gofile.io/x", code, "err", headers, io.BytesIO(raw)
+    )
+    return client._from_transport(exc)
 
 
 if __name__ == "__main__":

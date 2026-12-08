@@ -34,3 +34,18 @@ build-backend = "uv_build"
 [tool.ruff]
 line-length = 88
 target-version = "py315"
+
+[tool.ruff.lint]
+# Ruff 0.17 enables ~400 rules by default. Keep the set deliberate: correctness,
+# unused code, modern syntax, and the simplifications that read better here.
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF"]
+ignore = [
+    # Long help strings and prompt text are clearer unwrapped.
+    "E501",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]
+
+[dependency-groups]
+dev = ["ruff==0.17.6"]

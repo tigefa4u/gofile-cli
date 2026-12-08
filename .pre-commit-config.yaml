@@ -1,0 +1,28 @@
+# Runs on every push and PR through pre-commit.ci (results.pre-commit.ci).
+# Local equivalent: uvx pre-commit run --all-files
+minimum_pre_commit_version: "4.0.0"
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+        exclude: ^gofile\.usage\.kdl$
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: mixed-line-ending
+        args: [--fix=lf]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # Keep in step with the ruff version used locally; `ruff format --check`
+    # enforces the 88-column limit from pyproject.toml.
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+ci:
+  autoupdate_schedule: monthly

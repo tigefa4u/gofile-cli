@@ -58,15 +58,47 @@ def _require_token(ctx: typer.Context) -> str:
     token = (ctx.obj or {}).get("token")
     if not token:
         typer.echo(
-            "Error: no API token. Set --token, $GOFILE_API_TOKEN, or a .env file.",
+            "Error: no API token. Set --token, or $GOFILE_API_TOKEN"
+            " (fnox exec --only GOFILE_API_TOKEN -- ...).",
             err=True,
         )
         raise typer.Exit(code=1)
     return token
 
 
+# Documented meanings, so a bare `error-owner` is actionable on its own.
+_ERROR_HINTS = {
+    "error-token": "no token, or the token was rejected",
+    "error-accountId": "the account id does not match the token's account",
+    "error-notPremium": "this endpoint requires a Premium account",
+    "error-limits": "account quota exceeded (storage or content count)",
+    "error-notFound": "unknown content, or recycled content you do not own",
+    "error-owner": "the content belongs to another account",
+    "error-notOwner": "the content belongs to another account",
+    "error-protectedFolder": "the root folder and recycle bin are protected",
+    "error-rootFolder": "the root folder cannot be modified this way",
+    "error-field": "a parameter failed validation",
+}
+
+
 def _fail(exc: Exception) -> typer.Exit:
     msg = str(exc)
+    status = getattr(exc, "status", None)
+    retry_after = getattr(exc, "retry_after", None)
+    hint = _ERROR_HINTS.get(status)
+    # An HTML/proxy 429 has no JSON status but is still a rate limit; HTTP
+    # 429 is the one place where the code, not the envelope, is authoritative.
+    if status == "error-rateLimit" or (
+        status not in _ERROR_HINTS and getattr(exc, "http", None) == 429
+    ):
+        wait = f" after {retry_after:g}s" if retry_after is not None else ""
+        hint = f"rate limit exceeded; back off and retry{wait}"
+    # The API sometimes says the same thing in its own message, so match on the
+    # meaning without the measured delay: "retry 30s" must not gain a second
+    # "retry after 30s" suffix.
+    core = hint.split("; back off and retry")[0] if hint else None
+    if hint and core not in msg:
+        msg = f"{msg} ({hint})"
     typer.echo(f"Error: {msg}", err=True)
     return typer.Exit(code=1)
 
@@ -142,15 +174,15 @@ def _do_upload(
         token = None
     elif not token:
         typer.echo(
-            "Error: no API token. Set --token, $GOFILE_API_TOKEN, or a .env file, "
-            "or pass --guest.",
+            "Error: no API token. Set --token, or $GOFILE_API_TOKEN "
+            "(fnox exec --only GOFILE_API_TOKEN -- ...), or pass --guest.",
             err=True,
         )
         raise typer.Exit(code=1)
     try:
         client.upload_host(region)
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     files: list[Path] = []
     for raw in paths:
         p = Path(raw)
@@ -173,6 +205,7 @@ def _do_upload(
     results: list[tuple[Path, dict[str, Any]]] = []
     guest_token: str | None = None
     missing_guest_token = False
+    missing_parent_folder = False
     with Progress(
         SpinnerColumn(),
         TextColumn("[bold blue]{task.description}[/bold blue]"),
@@ -205,7 +238,7 @@ def _do_upload(
                     )
                     _print_uploads(console, results)
                 _print_guest_token(guest_token)
-                raise _fail(exc)
+                raise _fail(exc) from None
             if guest and guest_token is None and not missing_guest_token:
                 issued = _guest_token_from(data)
                 if issued:
@@ -224,6 +257,17 @@ def _do_upload(
             results.append((f, data))
             if current_folder is None:
                 current_folder = data.get("parentFolder")
+                if not current_folder and len(files) > 1 and not missing_parent_folder:
+                    # `current_folder` stays None, so without a flag this would
+                    # repeat for every remaining file. Without a destination the
+                    # API creates a fresh public folder per upload, scattering
+                    # the batch across links.
+                    missing_parent_folder = True
+                    typer.echo(
+                        "Warning: upload response had no parentFolder; "
+                        "later files may land in a different folder.",
+                        err=True,
+                    )
             progress.advance(task)
 
     _print_guest_token(guest_token)
@@ -257,7 +301,7 @@ def _callback(
         typer.Option(
             "--token",
             "-t",
-            help="Gofile account token. Also $GOFILE_API_TOKEN or .env.",
+            help="Gofile account token. Also $GOFILE_API_TOKEN or a .env file.",
         ),
     ] = None,
 ):
@@ -336,7 +380,7 @@ def account_create(
     try:
         data = client.create_account(email=email, token=token)
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -347,7 +391,7 @@ def account_getid(ctx: typer.Context):
     try:
         data = client.get_account_id(token=token)
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -364,7 +408,7 @@ def account_show(
         try:
             info = client.get_account_id(token=token)
         except client.GofileError as exc:
-            raise _fail(exc)
+            raise _fail(exc) from None
         account_id = info.get("id") if isinstance(info, dict) else None
         if not account_id:
             typer.echo("Error: could not resolve account id.", err=True)
@@ -372,7 +416,7 @@ def account_show(
     try:
         data = client.get_account(account_id, token=token)
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -395,7 +439,7 @@ def account_reset_token(
     try:
         data = client.reset_token(account_id, token=token)
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -428,7 +472,7 @@ def contents_create_folder(
             parent_folder_id, folder_name=name, public=public, token=token
         )
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -437,7 +481,11 @@ def contents_get(
     ctx: typer.Context,
     content_id: Annotated[str, typer.Argument(help="Folder/file UUID or share code.")],
     password: Annotated[
-        str | None, typer.Option("--password", help="SHA-256 hash of folder password.")
+        str | None,
+        typer.Option(
+            "--password",
+            help="Folder password, plaintext (hashed with SHA-256 before sending).",
+        ),
     ] = None,
     page: Annotated[
         int | None, typer.Option("--page", help="Page number (1-based).")
@@ -450,7 +498,11 @@ def contents_get(
         typer.Option("--sort-field", help="createTime|name|size|downloads|mimetype."),
     ] = None,
     sort_direction: Annotated[
-        int | None, typer.Option("--sort-direction", help="1 ascending, -1 descending.")
+        int | None,
+        typer.Option(
+            "--sort-direction",
+            help="1 ascending, -1 descending (API default when omitted: -1).",
+        ),
     ] = None,
     content_filter: Annotated[
         str | None,
@@ -478,7 +530,7 @@ def contents_get(
             maxdepth=maxdepth,
         )
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     out = {"data": data}
     if meta is not None:
         out["metadata"] = meta
@@ -511,7 +563,10 @@ def contents_update(
     ] = None,
     password: Annotated[
         str | None,
-        typer.Option("--password", help="Folder password 4-100 chars; empty removes."),
+        typer.Option(
+            "--password",
+            help="Password 4-100 chars, plaintext (SHA-256 hashed); empty removes.",
+        ),
     ] = None,
     expiry: Annotated[
         int | None,
@@ -562,7 +617,7 @@ def contents_update(
                 extra["delete_after_expiry"] = delete_after_expiry
             data = client.update_content(content_id, attr, val, token=token, **extra)
         except client.GofileError as exc:
-            raise _fail(exc)
+            raise _fail(exc) from None
         results.append({"attribute": attr, "data": data})
     _print(results if len(results) > 1 else results[0]["data"])
 
@@ -581,7 +636,7 @@ def contents_delete(
     try:
         data = client.delete_contents(contents_ids, token=token)
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -591,7 +646,10 @@ def contents_copy(
     contents_ids: Annotated[list[str], typer.Argument(help="Content UUIDs to copy.")],
     to: Annotated[str, typer.Option("--to", "-t", help="Destination folder UUID.")],
     password: Annotated[
-        str | None, typer.Option("--password", help="SHA-256 hash of source password.")
+        str | None,
+        typer.Option(
+            "--password", help="Source password, plaintext (hashed with SHA-256)."
+        ),
     ] = None,
 ):
     """Copy files/folders into a destination folder (Premium)."""
@@ -599,7 +657,7 @@ def contents_copy(
     try:
         data = client.copy_contents(contents_ids, to, password=password, token=token)
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -614,7 +672,7 @@ def contents_move(
     try:
         data = client.move_contents(contents_ids, to, token=token)
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -623,7 +681,10 @@ def contents_import(
     ctx: typer.Context,
     contents_ids: Annotated[list[str], typer.Argument(help="Content UUIDs to import.")],
     password: Annotated[
-        str | None, typer.Option("--password", help="SHA-256 hash of source password.")
+        str | None,
+        typer.Option(
+            "--password", help="Source password, plaintext (hashed with SHA-256)."
+        ),
     ] = None,
 ):
     """Import shared content into your account (Premium)."""
@@ -631,7 +692,7 @@ def contents_import(
     try:
         data = client.import_contents(contents_ids, password=password, token=token)
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -645,7 +706,11 @@ def contents_search(
         str, typer.Argument(help="Text to match against names and tags.")
     ],
     password: Annotated[
-        str | None, typer.Option("--password", help="SHA-256 hash of folder password.")
+        str | None,
+        typer.Option(
+            "--password",
+            help="Folder password, plaintext (hashed with SHA-256 before sending).",
+        ),
     ] = None,
     create_time_from: Annotated[
         int | None,
@@ -672,7 +737,7 @@ def contents_search(
             token=token,
         )
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -703,7 +768,10 @@ def directlinks_create(
         typer.Option("--auth", help="HTTP basic auth 'user:pass' (repeatable)."),
     ] = None,
 ):
-    """Create a direct link (Premium)."""
+    """Create a direct link (Premium).
+
+    A content can carry at most 100 direct links, each with its own restrictions.
+    """
     token = _require_token(ctx)
     try:
         data = client.create_direct_link(
@@ -716,7 +784,7 @@ def directlinks_create(
             token=token,
         )
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -788,7 +856,7 @@ def directlinks_update(
             content_id, direct_link_id, token=token, **kwargs
         )
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -807,7 +875,7 @@ def directlinks_delete(
     try:
         data = client.delete_direct_link(content_id, direct_link_id, token=token)
     except client.GofileError as exc:
-        raise _fail(exc)
+        raise _fail(exc) from None
     _print(data)
 
 
@@ -888,7 +956,7 @@ def main() -> None:
         and args[0] not in KNOWN_COMMANDS
         and Path(args[0]).exists()
     ):
-        sys.argv = [sys.argv[0], "upload"] + args
+        sys.argv = [sys.argv[0], "upload", *args]
     app()
 
 

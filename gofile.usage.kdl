@@ -4,7 +4,7 @@ bin gofile-cli
 version "1.0.5"
 about "Manage files and folders on Gofile from the command line."
 long_about "Manage files and folders on Gofile from the command line."
-flag "-t --token" help="Gofile account token. Also $GOFILE_API_TOKEN or .env." {
+flag "-t --token" help="Gofile account token. Also $GOFILE_API_TOKEN or a .env file." {
     arg <TOKEN>
 }
 cmd upload help="Upload one or more files or folders to Gofile." {
@@ -34,7 +34,7 @@ cmd rm help="Alias for 'contents delete'." {
     arg <contents_ids>… help="Content UUIDs to delete." var=#true
 }
 cmd ls help="Alias for 'contents get'." {
-    flag --password help="SHA-256 hash of folder password." {
+    flag --password help="Folder password, plaintext (hashed with SHA-256 before sending)." {
         arg <PASSWORD>
     }
     flag --page help="Page number (1-based)." {
@@ -46,7 +46,7 @@ cmd ls help="Alias for 'contents get'." {
     flag --sort-field help=createTime|name|size|downloads|mimetype. {
         arg <SORT_FIELD>
     }
-    flag --sort-direction help="1 ascending, -1 descending." {
+    flag --sort-direction help="1 ascending, -1 descending (API default when omitted: -1)." {
         arg <SORT_DIRECTION>
     }
     flag --filter help="Case-insensitive substring filter on child names/tags." {
@@ -81,7 +81,7 @@ cmd contents subcommand_required=#true help="Manage files and folders." {
         arg <parent_folder_id> help="Parent folder UUID (root folder UUID for top-level)."
     }
     cmd get help="Read a folder (metadata + children) or a single file's metadata (Premium)." {
-        flag --password help="SHA-256 hash of folder password." {
+        flag --password help="Folder password, plaintext (hashed with SHA-256 before sending)." {
             arg <PASSWORD>
         }
         flag --page help="Page number (1-based)." {
@@ -93,7 +93,7 @@ cmd contents subcommand_required=#true help="Manage files and folders." {
         flag --sort-field help=createTime|name|size|downloads|mimetype. {
             arg <SORT_FIELD>
         }
-        flag --sort-direction help="1 ascending, -1 descending." {
+        flag --sort-direction help="1 ascending, -1 descending (API default when omitted: -1)." {
             arg <SORT_DIRECTION>
         }
         flag --filter help="Case-insensitive substring filter on child names/tags." {
@@ -115,7 +115,7 @@ cmd contents subcommand_required=#true help="Manage files and folders." {
             arg <TAGS>
         }
         flag --public help="Make folder public/private." negate=--no-public
-        flag --password help="Folder password 4-100 chars; empty removes." {
+        flag --password help="Password 4-100 chars, plaintext (SHA-256 hashed); empty removes." {
             arg <PASSWORD>
         }
         flag --expiry help="Expiration Unix timestamp; 0 removes." {
@@ -135,7 +135,7 @@ cmd contents subcommand_required=#true help="Manage files and folders." {
         flag "-t --to" help="Destination folder UUID." required=#true {
             arg <TO>
         }
-        flag --password help="SHA-256 hash of source password." {
+        flag --password help="Source password, plaintext (hashed with SHA-256)." {
             arg <PASSWORD>
         }
         arg <contents_ids>… help="Content UUIDs to copy." var=#true
@@ -147,13 +147,13 @@ cmd contents subcommand_required=#true help="Manage files and folders." {
         arg <contents_ids>… help="Content UUIDs to move." var=#true
     }
     cmd import help="Import shared content into your account (Premium)." {
-        flag --password help="SHA-256 hash of source password." {
+        flag --password help="Source password, plaintext (hashed with SHA-256)." {
             arg <PASSWORD>
         }
         arg <contents_ids>… help="Content UUIDs to import." var=#true
     }
     cmd search help="Search a folder recursively by name or tags (Premium)." {
-        flag --password help="SHA-256 hash of folder password." {
+        flag --password help="Folder password, plaintext (hashed with SHA-256 before sending)." {
             arg <PASSWORD>
         }
         flag --from help="Only content created at/after this Unix timestamp." {
@@ -167,7 +167,7 @@ cmd contents subcommand_required=#true help="Manage files and folders." {
     }
 }
 cmd directlinks subcommand_required=#true help="Manage direct links (Premium)." {
-    cmd create help="Create a direct link (Premium)." {
+    cmd create help="Create a direct link (Premium).\n\nA content can carry at most 100 direct links, each with its own restrictions." {
         flag --expire help="Expiry Unix timestamp. Omit for never." {
             arg <EXPIRE>
         }

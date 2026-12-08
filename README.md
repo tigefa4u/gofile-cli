@@ -36,20 +36,51 @@ Token resolution order:
    accepted keys: `GOFILE_API_TOKEN`, `GOFILE_TOKEN`, `GOFILER_API_TOKEN`
    (`GOFILER_API_TOKEN` is only read from a `.env` file, never from the environment)
 
-```ini
-# .env
-GOFILE_API_TOKEN=your-api-token-here
+For local development the token belongs in `fnox.toml` (age-encrypted), not in
+`.env`. `.env` is reserved for non-secret config and is loaded by mise via
+`[env] _.file`.
+
+```bash
+fnox set GOFILE_API_TOKEN          # prompts with hidden input
+fnox exec --only GOFILE_API_TOKEN -- uv run gofile-cli whoami
+mise run run -- whoami             # same thing, via the mise task
 ```
 
-Keep `.env` out of version control.
+## Passwords and errors
+
+`--password` takes the **plaintext** folder password; the client SHA-256-hashes it
+before sending, as the API documents. A value that is already a 64-character hex
+digest (either case) is sent unchanged, so pre-hashed values keep working. A real
+password that happens to be exactly 64 hex characters is therefore sent as-is.
+
+Errors print the API `status` plus its documented meaning, e.g.
+`Error: error-notPremium (this endpoint requires a Premium account)`.
+Rate limits always say to back off; when the response happens to carry a numeric
+`Retry-After` header, the delay is included too (the API docs only promise
+"back off and retry", so treat the seconds as best-effort).
 
 ## Development
 
+Tooling ownership: mise pins `python`/`uv` and runs tasks, uv owns `.venv` and
+`uv.lock`, fnox owns secrets.
+
 ```bash
-uv sync
-uv run gofile-cli --help
-uv run gofile-cli --usage-spec > gofile.usage.kdl
+mise install        # python + uv from mise.toml
+mise trust .        # required for python.uv_venv_auto
+mise run sync       # uv sync
+mise run run -- --help
+mise run test
+mise run usage-spec && mise run lint:usage
+mise run lint       # ruff check (same rules as pre-commit.ci)
+mise run format     # ruff format
 ```
+
+`pre-commit.ci` runs on the GitHub mirror and GitLab CI runs the same ruff
+checks, so run `uvx pre-commit run --all-files` before pushing to either remote.
+`gofile.usage.kdl` is generated: never hand-edit it, and regenerate with
+`mise run usage-spec` when a flag or help string changes.
+
+Keep `.env` and private age keys out of version control.
 
 ## License
 

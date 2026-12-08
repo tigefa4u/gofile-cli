@@ -1,2 +1,48 @@
 [tools]
-uv = "latest"
+python = "3.15"
+uv     = "latest"
+# `usage lint` runs locally and in CI; keep it a declared tool so a fresh runner
+# has it, instead of depending on a global install.
+usage  = "latest"
+
+[settings]
+# uv owns .venv; mise activates it (requires uv.lock and a trusted dir).
+python.uv_venv_auto = "create|source"
+
+[env]
+# Non-secret development config only; `uv run` does not read .env on its own.
+_.file  = ".env"
+# uv uses mise's Python instead of downloading its own.
+UV_PYTHON = { value = "{{ tools.python.path }}", tools = true }
+
+[tasks.sync]
+run = "uv sync"
+
+[tasks."test"]
+run = "uv run python -m unittest discover -s tests -v"
+
+[tasks."usage-spec"]
+run = "uv run gofile-cli --usage-spec > gofile.usage.kdl"
+
+[tasks."lint:usage"]
+run = "usage lint gofile.usage.kdl --warnings-as-errors"
+
+# Same checks pre-commit.ci runs on GitHub, available before pushing to GitLab.
+[tasks."lint"]
+run = "uv run ruff check ."
+
+[tasks."format"]
+run = "uv run ruff format ."
+
+# One entry point for the GitHub Actions workflow: everything GitLab CI checks,
+# without the fnox-only `run` task.
+[tasks."ci"]
+depends = ["test", "lint", "lint:usage"]
+run = """
+uv run gofile-cli --usage-spec > /tmp/gofile.usage.kdl.generated
+diff -u gofile.usage.kdl /tmp/gofile.usage.kdl.generated
+"""
+
+# Credentials come from fnox, never from .env. --only keeps the child env minimal.
+[tasks.run]
+run = "fnox exec --only GOFILE_API_TOKEN -- uv run gofile-cli"

@@ -1,0 +1,14 @@
+#:schema https://fnox.jdx.dev/schema.json
+default_provider = "age"
+
+# The private key lives outside the repo (~/.config/fnox/age.txt); only the
+# public recipients are committed so teammates can add their own secret.
+[providers.age]
+type = "age"
+recipients = [
+  "age1dxj6srm4czg0jkz6anxa6uhn2xth29slr7l5uyttz4fgl6x4l4ks865aug",
+  "age1a2rfw8gtpxcnh9hc9xy80chshd40g86ncjcawv7f3f7wwqqy9a6qxfexpr",
+]
+
+[secrets]
+GOFILE_API_TOKEN= { provider = "age", value = "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBpNGcyZG45T0oyNnJsdnRyMmNLRHZjTDJ5WlZVM1JzeU1YdS9OOFdrV0VRClZqQkgra1UyOElnemNzcWlIY3Iya2RrQy9QbVdzb3VqVE1CMWdXdVFCY1UKLT4gWDI1NTE5IHlIYTdMTmllSEowUkZzRVJhTzZIc3Q1Ny82cVU1ZTFGVHNRdmRXYSsralUKcTZuaklnZC9LSmY2MnlxTVRHNlpHeTlpRk1meGhPKzBSc01URVdkMVNsZwotPiB5XjxTLF1pLWdyZWFzZSBxIjMoQkM1IGc6aCBpKVJBRkBoYCBhNwoKLS0tIFY5Wno2Y3ZIU2pBdUJpQWZPWlVRRDNGeldHKzlWUUxseUZjcHFEdEpKY1EK0kZceLQW2zJ5tYmMFYV1yd/77jmh3PAZUiO/aYusoCO7iH7h8DMF5UlabsHqb8s2ZnxJezjCMLjY2KMDsj0NkQ==" }

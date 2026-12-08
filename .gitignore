@@ -11,3 +11,10 @@ wheels/
 
 # Secrets
 .env
+
+# fnox local overrides (may hold plaintext values)
+fnox.local.toml
+.fnox.local.toml
+
+# Coding-agent local config (OAuth client ids, model routing)
+.omp/
