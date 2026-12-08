@@ -1,6 +1,7 @@
 # gofile-cli
 
-[![pipeline status](https://gitlab.com/tigefa/gofile-cli/badges/main/pipeline.svg)](https://gitlab.com/tigefa/gofile-cli/-/commits/main)
+[![ci](https://github.com/tigefa4u/gofile-cli/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tigefa4u/gofile-cli/actions/workflows/ci.yml)
+[![pre-commit.ci status](https://results.pre-commit.ci/badge/github/tigefa4u/gofile-cli/main.svg)](https://results.pre-commit.ci/latest/github/tigefa4u/gofile-cli/main)
 
 A command-line client for the [Gofile](https://gofile.io) API: upload files and folders, and manage files, folders, accounts and direct links.
 
