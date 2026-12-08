@@ -1,0 +1,73 @@
+name: Bug report
+description: Something in gofile-cli does not behave as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Do not paste your API token.** Replace it with
+        `<token>` in every command and output block.
+
+        Security problems belong in a private advisory, not here:
+        https://github.com/tigefa4u/gofile-cli/security/advisories/new
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `gofile-cli --version`.
+      placeholder: 1.0.6
+    validations:
+      required: true
+
+  - type: input
+    id: install
+    attributes:
+      label: How it was installed
+      placeholder: uv tool install / pipx / from source
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: OS and Python
+      description: Output of `uname -sr` and `python --version`.
+      placeholder: Linux 6.12 / Python 3.15.2
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command, with the token replaced by `<token>`.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Full output, including the `Error:` line. Set `NO_COLOR=1` if it helps readability.
+      render: shell
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I removed my API token, file UUIDs, and folder passwords from this report.
+          required: true
+        - label: This is not a security vulnerability (those go to a private advisory).
+          required: true

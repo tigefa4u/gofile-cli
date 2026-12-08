@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest a new command, flag, or behaviour.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [Gofile API reference](https://gofile.io/api) first: some
+        endpoints are Premium-only and return `error-notPremium`, so a CLI
+        wrapper for them cannot work on a standard account.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the task, not the proposed flag.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed command or flag
+      render: shell
+      placeholder: gofile-cli contents list <uuid> --json
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Including any current workaround, e.g. calling the API with curl.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: The endpoint this needs is available to standard (non-Premium) accounts.
+          required: true
