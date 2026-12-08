@@ -8,6 +8,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -427,6 +428,16 @@ def _captured(result) -> str:
     return (result.output or "") + (getattr(result, "stderr", None) or "")
 
 
+# Rich emits colour when TERM=*-256color and a force-colour variable is set,
+# which is what GitHub runners do. The escape codes land between the dashes of
+# a flag ("-\x1b[1;36m-password"), so compare against plain text.
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _help_text(result) -> str:
+    return _ANSI.sub("", _captured(result))
+
+
 class UploadCommandTests(unittest.TestCase):
     def setUp(self) -> None:
         self.runner = CliRunner()
@@ -437,8 +448,8 @@ class UploadCommandTests(unittest.TestCase):
         self.assertEqual(listing.exit_code, 0)
         self.assertEqual(reading.exit_code, 0)
         for flag in ("--password", "--page", "--page-size", "--maxdepth", "--filter"):
-            self.assertIn(flag, listing.output)
-            self.assertIn(flag, reading.output)
+            self.assertIn(flag, _help_text(listing))
+            self.assertIn(flag, _help_text(reading))
 
     def test_missing_token_still_refuses_without_guest(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
