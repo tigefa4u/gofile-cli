@@ -4,12 +4,15 @@ version = "1.0.6"
 description = "A command-line client for the Gofile API: upload files and folders, and manage files, folders, accounts and direct links."
 readme = "README.md"
 license = "MIT"
+# PEP 639: the expression above replaces the deprecated "License :: OSI
+# Approved :: MIT License" classifier. Declare the file so it is packaged in
+# the wheel's dist-info (uv_build does not pick it up implicitly).
+license-files = ["LICENSE"]
 authors = [{ name = "Sugeng Tigefa", email = "tigefa@gmail.com" }]
 keywords = ["gofile", "gofile.io", "upload", "cli", "file-sharing"]
 classifiers = [
     "Environment :: Console",
     "Intended Audience :: End Users/Desktop",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Topic :: Internet",
     "Topic :: Utilities",
