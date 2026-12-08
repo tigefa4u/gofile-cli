@@ -1,5 +1,7 @@
+# Blank issues stay off: every report goes through a template that asks for the
+# version and reminds the reporter not to paste a token.
+#
+# No contact_links here. GitHub already renders "Report a security
+# vulnerability" by itself while private vulnerability reporting is enabled,
+# and adding one for the same URL listed it twice.
 blank_issues_enabled: false
-contact_links:
-  - name: Reporting a security vulnerability
-    url: https://github.com/tigefa4u/gofile-cli/security/advisories/new
-    about: Use the private advisory form. Never open a public issue for a security problem.
