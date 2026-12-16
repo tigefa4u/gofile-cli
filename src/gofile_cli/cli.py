@@ -71,6 +71,9 @@ _ERROR_HINTS = {
     "error-token": "no token, or the token was rejected",
     "error-accountId": "the account id does not match the token's account",
     "error-notPremium": "this endpoint requires a Premium account",
+    # Live API statuses for the same conditions as error-token / error-notPremium.
+    "error-wrongToken": "the token was rejected",
+    "error-premiumRequired": "this requires a Premium account",
     "error-limits": "account quota exceeded (storage or content count)",
     "error-notFound": "unknown content, or recycled content you do not own",
     "error-owner": "the content belongs to another account",
@@ -135,6 +138,12 @@ def _print_uploads(
             str(data.get("downloadPage", "")),
             str(data.get("parentFolder", "")),
         )
+    # Download pages and folder UUIDs are meant to be copied. Rich shrinks
+    # columns to the console width and ellipsizes them, which mangles both
+    # when stdout is not a wide terminal, so widen past the measured table.
+    needed = Console(width=10_000).measure(table).maximum
+    if needed > console.width:
+        console = Console(width=needed)
     console.print(table)
 
 
@@ -202,6 +211,9 @@ def _do_upload(
         raise typer.Exit(code=1)
     current_folder = folder_id
     console = Console()
+    # Progress is status output and belongs on stderr, so stdout holds only
+    # the result table (and stays empty when the upload fails).
+    progress_console = Console(stderr=True)
     results: list[tuple[Path, dict[str, Any]]] = []
     guest_token: str | None = None
     missing_guest_token = False
@@ -212,7 +224,7 @@ def _do_upload(
         BarColumn(),
         TextColumn("{task.completed}/{task.total}"),
         TimeElapsedColumn(),
-        console=console,
+        console=progress_console,
         transient=True,
     ) as progress:
         task = progress.add_task("Uploading to Gofile", total=len(files))
@@ -436,6 +448,19 @@ def account_reset_token(
         )
         raise typer.Exit(code=1)
     token = _require_token(ctx)
+    try:
+        info = client.get_account_id(token=token)
+    except client.GofileError as exc:
+        raise _fail(exc) from None
+    if isinstance(info, dict) and info.get("tier") == "guest":
+        # The docs: resetting a guest token loses the account for good, since
+        # its synthetic address receives no sign-in link.
+        typer.echo(
+            "Refusing: resetting a guest account's token makes the account "
+            "unrecoverable (its address receives no email).",
+            err=True,
+        )
+        raise typer.Exit(code=1)
     try:
         data = client.reset_token(account_id, token=token)
     except client.GofileError as exc:

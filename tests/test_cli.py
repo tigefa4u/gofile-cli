@@ -551,6 +551,57 @@ class UploadCommandTests(unittest.TestCase):
         self.assertEqual(seen, ["real-token"])
         self.assertNotIn("should-not-print", _captured(result))
 
+    def test_upload_table_keeps_download_page_and_folder_id_intact(self) -> None:
+        url = "https://gofile.io/d/K0OxanfE"
+        folder = "d1a365e0-b68e-4001-a4ba-9e6654ed8950"
+
+        def upload(path, *, token, folder_id, region, timeout):
+            return {
+                "name": Path(path).name,
+                "size": 1,
+                "downloadPage": url,
+                "parentFolder": folder,
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.txt"
+            path.write_text("x", encoding="utf-8")
+            with (
+                mock.patch.dict(
+                    "gofile_cli.auth.os.environ",
+                    {"GOFILE_API_TOKEN": "real-token"},
+                    clear=True,
+                ),
+                mock.patch("gofile_cli.auth._dotenv_token", return_value=None),
+                mock.patch("gofile_cli.client.upload_file", upload),
+            ):
+                result = self.runner.invoke(cli.app, ["upload", str(path)])
+        text = _ANSI.sub("", _captured(result))
+        self.assertEqual(result.exit_code, 0, text)
+        self.assertIn(url, text)
+        self.assertIn(folder, text)
+        self.assertNotIn("\u2026", text)
+
+    def test_failed_upload_leaves_stdout_empty(self) -> None:
+        def upload(path, *, token, folder_id, region, timeout):
+            raise client.GofileError("error-notFound")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.txt"
+            path.write_text("x", encoding="utf-8")
+            with (
+                mock.patch.dict(
+                    "gofile_cli.auth.os.environ",
+                    {"GOFILE_API_TOKEN": "real-token"},
+                    clear=True,
+                ),
+                mock.patch("gofile_cli.auth._dotenv_token", return_value=None),
+                mock.patch("gofile_cli.client.upload_file", upload),
+            ):
+                result = self.runner.invoke(cli.app, ["upload", str(path)])
+        self.assertEqual(result.exit_code, 1)
+        self.assertEqual((result.stdout or "").strip(), "")
+
     def test_unknown_region_fails_before_upload(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "file.txt"
@@ -747,6 +798,41 @@ class PasswordHashingTests(unittest.TestCase):
         self.assertIn("hunter2", seen[0])
 
 
+class AccountResetTokenTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.runner = CliRunner()
+
+    def _invoke(self, tier: str):
+        with (
+            mock.patch.dict(
+                "gofile_cli.auth.os.environ",
+                {"GOFILE_API_TOKEN": "real-token"},
+                clear=True,
+            ),
+            mock.patch("gofile_cli.auth._dotenv_token", return_value=None),
+            mock.patch(
+                "gofile_cli.client.get_account_id",
+                return_value={"id": "acct-1", "tier": tier},
+            ),
+            mock.patch("gofile_cli.client.reset_token") as reset,
+        ):
+            result = self.runner.invoke(
+                cli.app, ["account", "reset-token", "acct-1", "--yes"]
+            )
+        return result, reset
+
+    def test_guest_account_reset_is_refused(self) -> None:
+        result, reset = self._invoke("guest")
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("guest account", _captured(result))
+        reset.assert_not_called()
+
+    def test_standard_account_reset_is_allowed(self) -> None:
+        result, reset = self._invoke("standard")
+        self.assertEqual(result.exit_code, 0, _captured(result))
+        reset.assert_called_once_with("acct-1", token="real-token")
+
+
 class ErrorStatusHintTests(unittest.TestCase):
     def _failed_with(self, exc: client.GofileError) -> str:
         with mock.patch("typer.echo") as echo:
@@ -758,6 +844,14 @@ class ErrorStatusHintTests(unittest.TestCase):
         line = self._failed_with(client.GofileError("error-owner"))
         self.assertIn("error-owner", line)
         self.assertIn("belongs to another account", line)
+
+    def test_live_wrong_token_status_gets_a_hint(self) -> None:
+        line = self._failed_with(client.GofileError("error-wrongToken"))
+        self.assertIn("token was rejected", line)
+
+    def test_live_premium_required_status_gets_a_hint(self) -> None:
+        line = self._failed_with(client.GofileError("error-premiumRequired"))
+        self.assertIn("Premium account", line)
 
     def test_unknown_status_is_not_decorated(self) -> None:
         self.assertEqual(
