@@ -22,8 +22,9 @@ from rich.progress import (
 from rich.table import Table
 from typer_usage import generate
 
-from . import client
+from . import client, i18n
 from .auth import resolve_token
+from .i18n import t
 
 BIN_NAME = "gofile-cli"
 
@@ -37,61 +38,35 @@ _RICH_MARKUP = re.compile(r"\[(?:/?[a-z][a-z ]*|/?)\]")
 # -h is what half the world types first; every group accepts it.
 _HELP_OPTIONS = {"help_option_names": ["-h", "--help"]}
 
-app = typer.Typer(
-    no_args_is_help=True,
-    help="Manage files and folders on [blue]Gofile[/blue] from the command line.",
-    add_completion=True,
-    context_settings=_HELP_OPTIONS,
-)
 
-account_app = typer.Typer(
-    help="Manage Gofile accounts.", context_settings=_HELP_OPTIONS
-)
-contents_app = typer.Typer(
-    help="Manage files and folders.", context_settings=_HELP_OPTIONS
-)
-directlinks_app = typer.Typer(
-    help="Manage direct links (Premium).", context_settings=_HELP_OPTIONS
-)
-app.add_typer(account_app, name="account")
-app.add_typer(contents_app, name="contents")
-app.add_typer(directlinks_app, name="directlinks")
-
-
-_REGION_HELP = (
-    "Upload region ("
-    + ", ".join(["auto", *client.UPLOAD_REGIONS])
-    + "). Default is the closest region."
-)
+def _region_help() -> str:
+    return t("opt.upload.region", choices=", ".join(["auto", *client.UPLOAD_REGIONS]))
 
 
 def _require_token(ctx: typer.Context) -> str:
     token = (ctx.obj or {}).get("token")
     if not token:
-        typer.echo(
-            "Error: no API token. Set --token, or $GOFILE_API_TOKEN"
-            " (fnox exec --only GOFILE_API_TOKEN -- ...).",
-            err=True,
-        )
+        typer.echo(t("err.no_token"), err=True)
         raise typer.Exit(code=1)
     return token
 
 
-# Documented meanings, so a bare `error-owner` is actionable on its own.
+# Documented meanings, so a bare `error-owner` is actionable on its own. The
+# values are catalog keys, read at error time so the active language wins.
 _ERROR_HINTS = {
-    "error-token": "no token, or the token was rejected",
-    "error-accountId": "the account id does not match the token's account",
-    "error-notPremium": "this endpoint requires a Premium account",
+    "error-token": "hint.error-token",
+    "error-accountId": "hint.error-accountId",
+    "error-notPremium": "hint.error-notPremium",
     # Live API statuses for the same conditions as error-token / error-notPremium.
-    "error-wrongToken": "the token was rejected",
-    "error-premiumRequired": "this requires a Premium account",
-    "error-limits": "account quota exceeded (storage or content count)",
-    "error-notFound": "unknown content, or recycled content you do not own",
-    "error-owner": "the content belongs to another account",
-    "error-notOwner": "the content belongs to another account",
-    "error-protectedFolder": "the root folder and recycle bin are protected",
-    "error-rootFolder": "the root folder cannot be modified this way",
-    "error-field": "a parameter failed validation",
+    "error-wrongToken": "hint.error-wrongToken",
+    "error-premiumRequired": "hint.error-premiumRequired",
+    "error-limits": "hint.error-limits",
+    "error-notFound": "hint.error-notFound",
+    "error-owner": "hint.error-owner",
+    "error-notOwner": "hint.error-notOwner",
+    "error-protectedFolder": "hint.error-protectedFolder",
+    "error-rootFolder": "hint.error-rootFolder",
+    "error-field": "hint.error-field",
 }
 
 # Raised by this client, never by the API, so they must never be decorated
@@ -111,15 +86,24 @@ _CLIENT_STATUSES = frozenset(
 # the status names it (`error-contentsId`, `error-tags`, ...)". The API sends
 # one such status per offending parameter, so the whole family shares the
 # documented meaning while the status still names the parameter itself.
-_VALIDATION_HINT = "a parameter failed validation"
+_VALIDATION_KEY = "hint.error-field"
 _VALIDATION_HTTP = 400
+
+
+def _unknown_language(lang: str) -> str:
+    return t(
+        "err.unknown_language",
+        lang=lang,
+        languages=", ".join(i18n.SUPPORTED_LANGUAGES),
+    )
 
 
 def _fail(exc: Exception) -> typer.Exit:
     msg = str(exc)
     status = getattr(exc, "status", None)
     retry_after = getattr(exc, "retry_after", None)
-    hint = _ERROR_HINTS.get(status)
+    hint_key = _ERROR_HINTS.get(status)
+    hint = t(hint_key) if hint_key else None
     http = getattr(exc, "http", None)
     # A 400 whose status names a parameter (error-parentFolderId, error-tags,
     # error-expire, ...) is the documented error-field family. Unknown statuses
@@ -132,19 +116,21 @@ def _fail(exc: Exception) -> typer.Exit:
         and status.startswith("error-")
         and status not in _CLIENT_STATUSES
     ):
-        hint = _VALIDATION_HINT
+        hint = t(_VALIDATION_KEY)
     # An HTML/proxy 429 has no JSON status but is still a rate limit; HTTP
     # 429 is the one place where the code, not the envelope, is authoritative.
     if status == "error-rateLimit" or (status not in _ERROR_HINTS and http == 429):
-        wait = f" after {retry_after:g}s" if retry_after is not None else ""
-        hint = f"rate limit exceeded; back off and retry{wait}"
+        if retry_after is None:
+            hint = t("hint.rate_limit")
+        else:
+            hint = t("hint.rate_limit_wait", seconds=f"{retry_after:g}")
     # The API sometimes says the same thing in its own message, so match on the
     # meaning without the measured delay: "retry 30s" must not gain a second
     # "retry after 30s" suffix.
-    core = hint.split("; back off and retry")[0] if hint else None
+    core = hint.split(";")[0] if hint else None
     if hint and core not in msg:
         msg = f"{msg} ({hint})"
-    typer.echo(f"Error: {msg}", err=True)
+    typer.echo(t("err.prefix", message=msg), err=True)
     return typer.Exit(code=1)
 
 
@@ -162,17 +148,17 @@ def _collect_files(path: Path, recursive: bool) -> list[Path]:
         if recursive:
             return sorted(p for p in path.rglob("*") if p.is_file())
         return sorted(p for p in path.iterdir() if p.is_file())
-    raise client.GofileError("error-file", f"not a file or folder: {path}")
+    raise client.GofileError("error-file", t("client.not_a_path", path=path))
 
 
 def _print_uploads(
     console: Console, results: list[tuple[Path, dict[str, Any]]]
 ) -> None:
-    table = Table(title="Uploaded files")
-    table.add_column("File", style="cyan")
-    table.add_column("Size", justify="right")
-    table.add_column("Download page", style="green")
-    table.add_column("Parent folder", style="dim")
+    table = Table(title=t("out.table.title"))
+    table.add_column(t("out.table.file"), style="cyan")
+    table.add_column(t("out.table.size"), justify="right")
+    table.add_column(t("out.table.download_page"), style="green")
+    table.add_column(t("out.table.parent_folder"), style="dim")
     for f, data in results:
         table.add_row(
             f.name,
@@ -201,10 +187,7 @@ def _guest_token_from(data: Any) -> str | None:
 def _print_guest_token(guest_token: str | None) -> None:
     if not guest_token:
         return
-    typer.echo(
-        "Guest token (save it; this account has no email):\n" + guest_token,
-        err=True,
-    )
+    typer.echo(t("out.guest_token", token=guest_token), err=True)
 
 
 def _do_upload(
@@ -220,15 +203,11 @@ def _do_upload(
     token = (ctx.obj or {}).get("token")
     if guest:
         if token:
-            typer.echo("Error: --guest cannot be combined with a token.", err=True)
+            typer.echo(t("err.guest_with_token"), err=True)
             raise typer.Exit(code=1)
         token = None
     elif not token:
-        typer.echo(
-            "Error: no API token. Set --token, or $GOFILE_API_TOKEN "
-            "(fnox exec --only GOFILE_API_TOKEN -- ...), or pass --guest.",
-            err=True,
-        )
+        typer.echo(t("err.no_token_guest"), err=True)
         raise typer.Exit(code=1)
     try:
         client.upload_host(region)
@@ -240,16 +219,16 @@ def _do_upload(
         if p.is_dir():
             collected = _collect_files(p, recursive)
             if not collected:
-                typer.echo(f"Error: no files found in folder: {p}", err=True)
+                typer.echo(t("err.no_files_in_folder", path=p), err=True)
                 raise typer.Exit(code=1)
             files.extend(collected)
         elif p.is_file():
             files.append(p)
         else:
-            typer.echo(f"Error: path does not exist: {p}", err=True)
+            typer.echo(t("err.path_missing", path=p), err=True)
             raise typer.Exit(code=1)
     if not files:
-        typer.echo("Error: no files to upload.", err=True)
+        typer.echo(t("err.no_files"), err=True)
         raise typer.Exit(code=1)
     current_folder = folder_id
     console = Console()
@@ -269,9 +248,9 @@ def _do_upload(
         console=progress_console,
         transient=True,
     ) as progress:
-        task = progress.add_task("Uploading to Gofile", total=len(files))
+        task = progress.add_task(t("out.uploading"), total=len(files))
         for f in files:
-            progress.update(task, description=f"Uploading {f.name}")
+            progress.update(task, description=t("out.uploading_file", name=f.name))
             try:
                 data = client.upload_file(
                     f,
@@ -287,7 +266,12 @@ def _do_upload(
                 # be printed here too, or a mid-batch failure orphans it.
                 if results:
                     typer.echo(
-                        f"Error: {exc} after {len(results)} of {len(files)} file(s);",
+                        t(
+                            "err.upload_batch_partial",
+                            error=exc,
+                            done=len(results),
+                            total=len(files),
+                        ),
                         err=True,
                     )
                     _print_uploads(console, results)
@@ -301,11 +285,7 @@ def _do_upload(
                 else:
                     missing_guest_token = True
                     if len(files) > 1:
-                        typer.echo(
-                            "Warning: upload response had no guestToken; "
-                            "later files may land in a different guest account.",
-                            err=True,
-                        )
+                        typer.echo(t("warn.missing_guest_token"), err=True)
             if not isinstance(data, dict):
                 data = {"result": data}
             results.append((f, data))
@@ -317,11 +297,7 @@ def _do_upload(
                     # API creates a fresh public folder per upload, scattering
                     # the batch across links.
                     missing_parent_folder = True
-                    typer.echo(
-                        "Warning: upload response had no parentFolder; "
-                        "later files may land in a different folder.",
-                        err=True,
-                    )
+                    typer.echo(t("warn.missing_parent_folder"), err=True)
             progress.advance(task)
 
     _print_guest_token(guest_token)
@@ -337,7 +313,6 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
-@app.callback()
 def _callback(
     ctx: typer.Context,
     version: Annotated[
@@ -347,7 +322,7 @@ def _callback(
             "-V",
             callback=_version_callback,
             is_eager=True,
-            help="Print the version and exit.",
+            help=t("opt.version"),
         ),
     ] = False,
     token: Annotated[
@@ -355,10 +330,23 @@ def _callback(
         typer.Option(
             "--token",
             "-t",
-            help="Gofile account token. Also $GOFILE_API_TOKEN or a .env file.",
+            help=t("opt.token"),
+        ),
+    ] = None,
+    lang: Annotated[
+        str | None,
+        typer.Option(
+            "--lang",
+            help=t("opt.lang"),
+            metavar="LANG",
         ),
     ] = None,
 ):
+    try:
+        i18n.set_language(i18n.resolve_language(lang))
+    except i18n.UnknownLanguage as exc:
+        typer.echo(_unknown_language(exc.lang), err=True)
+        raise typer.Exit(code=2) from None
     ctx.ensure_object(dict)
     ctx.obj = {"token": resolve_token(token)}
 
@@ -376,15 +364,14 @@ def _suggest(name: str, target: Any) -> str:
     matches = difflib.get_close_matches(name, available)
     if not matches:
         return ""
-    return f" Did you mean {', '.join(map(repr, matches))}?"
+    return t("help.did_you_mean", matches=", ".join(map(repr, matches)))
 
 
-@app.command("help", help="Show help for the CLI or for a command path.")
 def help_command(
     ctx: typer.Context,
     command: Annotated[
         list[str] | None,
-        typer.Argument(help="Command path, e.g. 'contents get'. Omit for the CLI."),
+        typer.Argument(help=t("arg.help.command")),
     ] = None,
 ):
     """Show help for the CLI or for a command path."""
@@ -395,7 +382,8 @@ def help_command(
         sub = get_command(current, name) if get_command else None
         if sub is None:
             typer.echo(
-                f"Error: No such command {name!r}.{_suggest(name, target)}", err=True
+                t("err.no_such_command", name=repr(name)) + _suggest(name, target),
+                err=True,
             )
             raise typer.Exit(code=2)
         # Each hop needs its own context so the help header reads
@@ -408,40 +396,34 @@ def help_command(
 # ---------------- top-level: upload ----------------
 
 
-@app.command()
 def upload(
     ctx: typer.Context,
-    paths: Annotated[
-        list[Path], typer.Argument(help="File(s) or folder(s) to upload.")
-    ],
+    paths: Annotated[list[Path], typer.Argument(help=t("arg.upload.paths"))],
     folder_id: Annotated[
         str | None,
         typer.Option(
             "--folder-id",
             "-f",
-            help="Destination folder UUID. Omit to create a new public folder at account root.",
+            help=t("opt.upload.folder_id"),
         ),
     ] = None,
     recursive: Annotated[
         bool,
-        typer.Option("--recursive", "-r", help="Upload files in subfolders too."),
+        typer.Option("--recursive", "-r", help=t("opt.upload.recursive")),
     ] = False,
     region: Annotated[
         str | None,
-        typer.Option("--region", help=_REGION_HELP),
+        typer.Option("--region", help=_region_help()),
     ] = None,
     guest: Annotated[
         bool,
         typer.Option(
             "--guest",
-            help=(
-                "Upload without an account. Prints the new guest token and "
-                "reuses it for every file in the batch. Refuses when a token is set."
-            ),
+            help=t("opt.upload.guest"),
         ),
     ] = False,
     timeout: Annotated[
-        float, typer.Option("--timeout", help="Request timeout in seconds.")
+        float, typer.Option("--timeout", help=t("opt.upload.timeout"))
     ] = 120.0,
 ):
     """Upload one or more files or folders to Gofile."""
@@ -459,7 +441,6 @@ def upload(
 # ---------------- account ----------------
 
 
-@account_app.command("create")
 def account_create(
     ctx: typer.Context,
     email: Annotated[
@@ -467,7 +448,7 @@ def account_create(
         typer.Option(
             "--email",
             "-e",
-            help="Email for a standard, recoverable account. Omit for a guest account.",
+            help=t("opt.account.email"),
         ),
     ] = None,
 ):
@@ -480,7 +461,6 @@ def account_create(
     _print(data)
 
 
-@account_app.command("getid")
 def account_getid(ctx: typer.Context):
     """Resolve the account behind the current token."""
     token = _require_token(ctx)
@@ -491,11 +471,10 @@ def account_getid(ctx: typer.Context):
     _print(data)
 
 
-@account_app.command("show")
 def account_show(
     ctx: typer.Context,
     account_id: Annotated[
-        str | None, typer.Argument(help="Account UUID. Omit to resolve from token.")
+        str | None, typer.Argument(help=t("arg.account.show.account_id"))
     ] = None,
 ):
     """Show full account details."""
@@ -507,7 +486,7 @@ def account_show(
             raise _fail(exc) from None
         account_id = info.get("id") if isinstance(info, dict) else None
         if not account_id:
-            typer.echo("Error: could not resolve account id.", err=True)
+            typer.echo(t("err.resolve_account_id"), err=True)
             raise typer.Exit(code=1)
     try:
         data = client.get_account(account_id, token=token)
@@ -516,20 +495,16 @@ def account_show(
     _print(data)
 
 
-@account_app.command("reset-token")
 def account_reset_token(
     ctx: typer.Context,
-    account_id: Annotated[str, typer.Argument(help="Account UUID.")],
+    account_id: Annotated[str, typer.Argument(help=t("arg.account.account_id"))],
     yes: Annotated[
-        bool, typer.Option("--yes", "-y", help="Confirm token reset.")
+        bool, typer.Option("--yes", "-y", help=t("opt.account.reset_yes"))
     ] = False,
 ):
     """Invalidate the current token and email a new one (never for guests)."""
     if not yes:
-        typer.echo(
-            "Refusing without --yes: this invalidates the current token immediately.",
-            err=True,
-        )
+        typer.echo(t("err.refuse_reset"), err=True)
         raise typer.Exit(code=1)
     token = _require_token(ctx)
     try:
@@ -539,11 +514,7 @@ def account_reset_token(
     if isinstance(info, dict) and info.get("tier") == "guest":
         # The docs: resetting a guest token loses the account for good, since
         # its synthetic address receives no sign-in link.
-        typer.echo(
-            "Refusing: resetting a guest account's token makes the account "
-            "unrecoverable (its address receives no email).",
-            err=True,
-        )
+        typer.echo(t("err.refuse_guest_reset"), err=True)
         raise typer.Exit(code=1)
     try:
         data = client.reset_token(account_id, token=token)
@@ -555,23 +526,18 @@ def account_reset_token(
 # ---------------- contents ----------------
 
 
-@contents_app.command("create-folder")
 def contents_create_folder(
     ctx: typer.Context,
     parent_folder_id: Annotated[
-        str, typer.Argument(help="Parent folder UUID (root folder UUID for top-level).")
+        str, typer.Argument(help=t("arg.contents.parent_folder_id"))
     ],
     name: Annotated[
         str | None,
-        typer.Option(
-            "--name", "-n", help="Folder display name. Omit to auto-generate."
-        ),
+        typer.Option("--name", "-n", help=t("opt.contents.folder_name")),
     ] = None,
     public: Annotated[
         bool | None,
-        typer.Option(
-            "--public/--private", help="Shareable by link. Omit to inherit parent."
-        ),
+        typer.Option("--public/--private", help=t("opt.contents.public_create")),
     ] = None,
 ):
     """Create a folder inside a parent folder."""
@@ -585,43 +551,40 @@ def contents_create_folder(
     _print(data)
 
 
-@contents_app.command("get")
 def contents_get(
     ctx: typer.Context,
-    content_id: Annotated[str, typer.Argument(help="Folder/file UUID or share code.")],
+    content_id: Annotated[str, typer.Argument(help=t("arg.contents.content_id"))],
     password: Annotated[
         str | None,
         typer.Option(
             "--password",
-            help="Folder password, plaintext (hashed with SHA-256 before sending).",
+            help=t("opt.contents.password"),
         ),
     ] = None,
     page: Annotated[
-        int | None, typer.Option("--page", help="Page number (1-based).")
+        int | None, typer.Option("--page", help=t("opt.contents.page"))
     ] = None,
     page_size: Annotated[
-        int | None, typer.Option("--page-size", help="Items per page.")
+        int | None, typer.Option("--page-size", help=t("opt.contents.page_size"))
     ] = None,
     sort_field: Annotated[
         str | None,
-        typer.Option("--sort-field", help="createTime|name|size|downloads|mimetype."),
+        typer.Option("--sort-field", help=t("opt.contents.sort_field")),
     ] = None,
     sort_direction: Annotated[
         int | None,
         typer.Option(
             "--sort-direction",
-            help="1 ascending, -1 descending (API default when omitted: -1).",
+            help=t("opt.contents.sort_direction"),
         ),
     ] = None,
     content_filter: Annotated[
         str | None,
-        typer.Option(
-            "--filter", help="Case-insensitive substring filter on child names/tags."
-        ),
+        typer.Option("--filter", help=t("opt.contents.filter")),
     ] = None,
     maxdepth: Annotated[
         int | None,
-        typer.Option("--maxdepth", help="Nested children depth 1-16 (default 1)."),
+        typer.Option("--maxdepth", help=t("opt.contents.maxdepth")),
     ] = None,
 ):
     """Read a folder (metadata + children) or a single file's metadata (Premium)."""
@@ -646,60 +609,55 @@ def contents_get(
     _print(out)
 
 
-@contents_app.command("update")
 def contents_update(
     ctx: typer.Context,
     content_id: Annotated[
-        str, typer.Argument(help="Content UUID (share codes not accepted).")
+        str, typer.Argument(help=t("arg.contents.update_content_id"))
     ],
     name: Annotated[
-        str | None, typer.Option("--name", help="New content name (max 255).")
+        str | None, typer.Option("--name", help=t("opt.contents.new_name"))
     ] = None,
     description: Annotated[
         str | None,
         typer.Option(
             "--description",
-            help="Folder description (markdown, max 2000). Empty removes.",
+            help=t("opt.contents.description"),
         ),
     ] = None,
     tags: Annotated[
         str | None,
-        typer.Option("--tags", help="Comma-separated tags. Empty removes all."),
+        typer.Option("--tags", help=t("opt.contents.tags")),
     ] = None,
     public: Annotated[
         bool | None,
-        typer.Option("--public/--no-public", help="Make folder public/private."),
+        typer.Option("--public/--no-public", help=t("opt.contents.public_update")),
     ] = None,
     password: Annotated[
         str | None,
         typer.Option(
             "--password",
-            help="Password 4-100 chars, plaintext (SHA-256 hashed); empty removes.",
+            help=t("opt.contents.update_password"),
         ),
     ] = None,
     expiry: Annotated[
         int | None,
-        typer.Option("--expiry", help="Expiration Unix timestamp; 0 removes."),
+        typer.Option("--expiry", help=t("opt.contents.expiry")),
     ] = None,
     mod_time: Annotated[
-        int | None, typer.Option("--mod-time", help="Modification time Unix timestamp.")
+        int | None, typer.Option("--mod-time", help=t("opt.contents.mod_time"))
     ] = None,
     delete_after_expiry: Annotated[
         bool | None,
         typer.Option(
             "--delete-after-expiry",
-            help="Premium: permanently delete on expiry. Requires --expiry.",
+            help=t("opt.contents.delete_after_expiry"),
         ),
     ] = None,
 ):
     """Update one or more attributes of a file or folder (one API call per attribute)."""
     token = _require_token(ctx)
     if delete_after_expiry is not None and expiry is None:
-        typer.echo(
-            "Warning: --delete-after-expiry is ignored without --expiry; "
-            "the API only pairs it with an expiry value.",
-            err=True,
-        )
+        typer.echo(t("warn.delete_after_expiry"), err=True)
     updates: list[tuple[str, Any]] = []
     if name is not None:
         updates.append(("name", name))
@@ -716,7 +674,7 @@ def contents_update(
     if mod_time is not None:
         updates.append(("modTime", mod_time))
     if not updates:
-        typer.echo("Error: no attribute provided.", err=True)
+        typer.echo(t("err.no_attribute"), err=True)
         raise typer.Exit(code=1)
     results = []
     for attr, val in updates:
@@ -731,15 +689,16 @@ def contents_update(
     _print(results if len(results) > 1 else results[0]["data"])
 
 
-@contents_app.command("delete")
 def contents_delete(
     ctx: typer.Context,
-    contents_ids: Annotated[list[str], typer.Argument(help="Content UUIDs to delete.")],
-    yes: Annotated[bool, typer.Option("--yes", "-y", help="Confirm deletion.")] = False,
+    contents_ids: Annotated[
+        list[str], typer.Argument(help=t("arg.contents.delete_ids"))
+    ],
+    yes: Annotated[bool, typer.Option("--yes", "-y", help=t("opt.yes_delete"))] = False,
 ):
     """Delete files and/or folders (recursive for folders)."""
     if not yes:
-        typer.echo("Refusing without --yes.", err=True)
+        typer.echo(t("err.refuse_yes"), err=True)
         raise typer.Exit(code=1)
     token = _require_token(ctx)
     try:
@@ -749,16 +708,13 @@ def contents_delete(
     _print(data)
 
 
-@contents_app.command("copy")
 def contents_copy(
     ctx: typer.Context,
-    contents_ids: Annotated[list[str], typer.Argument(help="Content UUIDs to copy.")],
-    to: Annotated[str, typer.Option("--to", "-t", help="Destination folder UUID.")],
+    contents_ids: Annotated[list[str], typer.Argument(help=t("arg.contents.copy_ids"))],
+    to: Annotated[str, typer.Option("--to", "-t", help=t("opt.destination"))],
     password: Annotated[
         str | None,
-        typer.Option(
-            "--password", help="Source password, plaintext (hashed with SHA-256)."
-        ),
+        typer.Option("--password", help=t("opt.source_password")),
     ] = None,
 ):
     """Copy files/folders into a destination folder (Premium)."""
@@ -770,11 +726,10 @@ def contents_copy(
     _print(data)
 
 
-@contents_app.command("move")
 def contents_move(
     ctx: typer.Context,
-    contents_ids: Annotated[list[str], typer.Argument(help="Content UUIDs to move.")],
-    to: Annotated[str, typer.Option("--to", "-t", help="Destination folder UUID.")],
+    contents_ids: Annotated[list[str], typer.Argument(help=t("arg.contents.move_ids"))],
+    to: Annotated[str, typer.Option("--to", "-t", help=t("opt.destination"))],
 ):
     """Move files/folders into another folder (Premium)."""
     token = _require_token(ctx)
@@ -785,15 +740,14 @@ def contents_move(
     _print(data)
 
 
-@contents_app.command("import")
 def contents_import(
     ctx: typer.Context,
-    contents_ids: Annotated[list[str], typer.Argument(help="Content UUIDs to import.")],
+    contents_ids: Annotated[
+        list[str], typer.Argument(help=t("arg.contents.import_ids"))
+    ],
     password: Annotated[
         str | None,
-        typer.Option(
-            "--password", help="Source password, plaintext (hashed with SHA-256)."
-        ),
+        typer.Option("--password", help=t("opt.source_password")),
     ] = None,
 ):
     """Import shared content into your account (Premium)."""
@@ -805,33 +759,26 @@ def contents_import(
     _print(data)
 
 
-@contents_app.command("search")
 def contents_search(
     ctx: typer.Context,
-    content_id: Annotated[
-        str, typer.Argument(help="Folder UUID or share code to search in.")
-    ],
+    content_id: Annotated[str, typer.Argument(help=t("arg.contents.search_folder"))],
     searched_string: Annotated[
-        str, typer.Argument(help="Text to match against names and tags.")
+        str, typer.Argument(help=t("arg.contents.searched_string"))
     ],
     password: Annotated[
         str | None,
         typer.Option(
             "--password",
-            help="Folder password, plaintext (hashed with SHA-256 before sending).",
+            help=t("opt.contents.password"),
         ),
     ] = None,
     create_time_from: Annotated[
         int | None,
-        typer.Option(
-            "--from", help="Only content created at/after this Unix timestamp."
-        ),
+        typer.Option("--from", help=t("opt.contents.from")),
     ] = None,
     create_time_to: Annotated[
         int | None,
-        typer.Option(
-            "--to", help="Only content created at/before this Unix timestamp."
-        ),
+        typer.Option("--to", help=t("opt.contents.to")),
     ] = None,
 ):
     """Search a folder recursively by name or tags (Premium)."""
@@ -853,28 +800,27 @@ def contents_search(
 # ---------------- direct links ----------------
 
 
-@directlinks_app.command("create")
 def directlinks_create(
     ctx: typer.Context,
-    content_id: Annotated[str, typer.Argument(help="Content UUID.")],
+    content_id: Annotated[str, typer.Argument(help=t("arg.contents.content_uuid"))],
     expire_time: Annotated[
         int | None,
-        typer.Option("--expire", help="Expiry Unix timestamp. Omit for never."),
+        typer.Option("--expire", help=t("opt.directlinks.expire")),
     ] = None,
     ips: Annotated[
-        list[str] | None, typer.Option("--ip", help="Allowed IPv4 (repeatable).")
+        list[str] | None, typer.Option("--ip", help=t("opt.directlinks.ip"))
     ] = None,
     domains_allowed: Annotated[
         list[str] | None,
-        typer.Option("--domain-allowed", help="Allowed referring domain (repeatable)."),
+        typer.Option("--domain-allowed", help=t("opt.directlinks.domain_allowed")),
     ] = None,
     domains_blocked: Annotated[
         list[str] | None,
-        typer.Option("--domain-blocked", help="Blocked referring domain (repeatable)."),
+        typer.Option("--domain-blocked", help=t("opt.directlinks.domain_blocked")),
     ] = None,
     auth: Annotated[
         list[str] | None,
-        typer.Option("--auth", help="HTTP basic auth 'user:pass' (repeatable)."),
+        typer.Option("--auth", help=t("opt.directlinks.auth")),
     ] = None,
 ):
     """Create a direct link (Premium).
@@ -897,46 +843,53 @@ def directlinks_create(
     _print(data)
 
 
-@directlinks_app.command("update")
 def directlinks_update(
     ctx: typer.Context,
-    content_id: Annotated[str, typer.Argument(help="Content UUID.")],
-    direct_link_id: Annotated[str, typer.Argument(help="Direct link UUID.")],
+    content_id: Annotated[str, typer.Argument(help=t("arg.contents.content_uuid"))],
+    direct_link_id: Annotated[str, typer.Argument(help=t("arg.directlinks.id"))],
     expire_time: Annotated[
         int | None,
-        typer.Option("--expire", help="New expiry Unix timestamp; 4102444800 = never."),
+        typer.Option("--expire", help=t("opt.directlinks.expire_update")),
     ] = None,
     ips: Annotated[
         list[str] | None,
-        typer.Option("--ip", help="Replacement IPv4 allowlist (repeatable)."),
+        typer.Option("--ip", help=t("opt.directlinks.ip_update")),
     ] = None,
     domains_allowed: Annotated[
         list[str] | None,
         typer.Option(
-            "--domain-allowed", help="Replacement allowed domains (repeatable)."
+            "--domain-allowed", help=t("opt.directlinks.domain_allowed_update")
         ),
     ] = None,
     domains_blocked: Annotated[
         list[str] | None,
         typer.Option(
-            "--domain-blocked", help="Replacement blocked domains (repeatable)."
+            "--domain-blocked", help=t("opt.directlinks.domain_blocked_update")
         ),
     ] = None,
     auth: Annotated[
         list[str] | None,
-        typer.Option("--auth", help="Replacement 'user:pass' pairs (repeatable)."),
+        typer.Option("--auth", help=t("opt.directlinks.auth_update")),
     ] = None,
     clear_ips: Annotated[
-        bool, typer.Option("--clear-ips", help="Remove IP allowlist.")
+        bool, typer.Option("--clear-ips", help=t("opt.directlinks.clear_ips"))
     ] = False,
     clear_domains_allowed: Annotated[
-        bool, typer.Option("--clear-domains-allowed", help="Remove allowed domains.")
+        bool,
+        typer.Option(
+            "--clear-domains-allowed",
+            help=t("opt.directlinks.clear_domains_allowed"),
+        ),
     ] = False,
     clear_domains_blocked: Annotated[
-        bool, typer.Option("--clear-domains-blocked", help="Remove blocked domains.")
+        bool,
+        typer.Option(
+            "--clear-domains-blocked",
+            help=t("opt.directlinks.clear_domains_blocked"),
+        ),
     ] = False,
     clear_auth: Annotated[
-        bool, typer.Option("--clear-auth", help="Remove auth.")
+        bool, typer.Option("--clear-auth", help=t("opt.directlinks.clear_auth"))
     ] = False,
 ):
     """Update a direct link (Premium). Omitted fields keep their current value."""
@@ -969,16 +922,15 @@ def directlinks_update(
     _print(data)
 
 
-@directlinks_app.command("delete")
 def directlinks_delete(
     ctx: typer.Context,
-    content_id: Annotated[str, typer.Argument(help="Content UUID.")],
-    direct_link_id: Annotated[str, typer.Argument(help="Direct link UUID.")],
-    yes: Annotated[bool, typer.Option("--yes", "-y", help="Confirm deletion.")] = False,
+    content_id: Annotated[str, typer.Argument(help=t("arg.contents.content_uuid"))],
+    direct_link_id: Annotated[str, typer.Argument(help=t("arg.directlinks.id"))],
+    yes: Annotated[bool, typer.Option("--yes", "-y", help=t("opt.yes_delete"))] = False,
 ):
     """Delete a direct link (Premium)."""
     if not yes:
-        typer.echo("Refusing without --yes.", err=True)
+        typer.echo(t("err.refuse_yes"), err=True)
         raise typer.Exit(code=1)
     token = _require_token(ctx)
     try:
@@ -988,42 +940,110 @@ def directlinks_delete(
     _print(data)
 
 
-# ---------------- convenience aliases ----------------
-
-
-@app.command("whoami")
 def whoami(ctx: typer.Context):
     """Print the current account's full details."""
     ctx.invoke(account_show, ctx=ctx, account_id=None)
 
 
-# Same callbacks as the contents commands, so an alias cannot drop a flag.
-app.command("mkdir", help="Alias for 'contents create-folder'.")(contents_create_folder)
-app.command("rm", help="Alias for 'contents delete'.")(contents_delete)
-app.command("ls", help="Alias for 'contents get'.")(contents_get)
-app.command("up", help="Alias for 'upload'.")(upload)
-app.command("me", help="Alias for 'whoami'.")(whoami)
+# ---------------- app assembly ----------------
 
-# Group aliases reuse the same Typer instance, so subcommands stay in step.
-app.add_typer(account_app, name="acc", help="Alias for 'account'.")
-app.add_typer(directlinks_app, name="dl", help="Alias for 'directlinks'.")
 
-# Hidden subcommand aliases: out of the help panels, but the completion spec
-# and the "Did you mean" suggestions still know them.
-contents_app.command("ls", hidden=True, help="Alias for 'get'.")(contents_get)
-contents_app.command("rm", hidden=True, help="Alias for 'delete'.")(contents_delete)
-contents_app.command("cp", hidden=True, help="Alias for 'copy'.")(contents_copy)
-contents_app.command("mv", hidden=True, help="Alias for 'move'.")(contents_move)
-directlinks_app.command("rm", hidden=True, help="Alias for 'delete'.")(
-    directlinks_delete
-)
+def build_app() -> typer.Typer:
+    """Assemble the CLI with every help string in the active language.
+
+    Command help is read at registration time, so `--lang` has to be known
+    before the app exists; `main()` guarantees that by scanning argv first.
+    Tests that want another language call this inside
+    ``i18n.using_language(...)``.
+    """
+    app = typer.Typer(
+        no_args_is_help=True,
+        help=t("app.about"),
+        add_completion=True,
+        context_settings=_HELP_OPTIONS,
+    )
+    account_app = typer.Typer(
+        help=t("group.account.about"), context_settings=_HELP_OPTIONS
+    )
+    contents_app = typer.Typer(
+        help=t("group.contents.about"), context_settings=_HELP_OPTIONS
+    )
+    directlinks_app = typer.Typer(
+        help=t("group.directlinks.about"), context_settings=_HELP_OPTIONS
+    )
+    app.add_typer(account_app, name="account")
+    app.add_typer(contents_app, name="contents")
+    app.add_typer(directlinks_app, name="directlinks")
+
+    app.callback()(_callback)
+    app.command("help", help=t("cmd.help.help"))(help_command)
+    app.command("upload", help=t("cmd.upload.help"))(upload)
+
+    account_app.command("create", help=t("cmd.account.create.help"))(account_create)
+    account_app.command("getid", help=t("cmd.account.getid.help"))(account_getid)
+    account_app.command("show", help=t("cmd.account.show.help"))(account_show)
+    account_app.command("reset-token", help=t("cmd.account.reset_token.help"))(
+        account_reset_token
+    )
+
+    contents_app.command("create-folder", help=t("cmd.contents.create_folder.help"))(
+        contents_create_folder
+    )
+    contents_app.command("get", help=t("cmd.contents.get.help"))(contents_get)
+    contents_app.command("update", help=t("cmd.contents.update.help"))(contents_update)
+    contents_app.command("delete", help=t("cmd.contents.delete.help"))(contents_delete)
+    contents_app.command("copy", help=t("cmd.contents.copy.help"))(contents_copy)
+    contents_app.command("move", help=t("cmd.contents.move.help"))(contents_move)
+    contents_app.command("import", help=t("cmd.contents.import.help"))(contents_import)
+    contents_app.command("search", help=t("cmd.contents.search.help"))(contents_search)
+
+    directlinks_app.command("create", help=t("cmd.directlinks.create.help"))(
+        directlinks_create
+    )
+    directlinks_app.command("update", help=t("cmd.directlinks.update.help"))(
+        directlinks_update
+    )
+    directlinks_app.command("delete", help=t("cmd.directlinks.delete.help"))(
+        directlinks_delete
+    )
+
+    # Convenience aliases. Same callbacks, so an alias cannot drop a flag.
+    app.command("whoami", help=t("cmd.whoami.help"))(whoami)
+    app.command("mkdir", help=t("alias.mkdir"))(contents_create_folder)
+    app.command("rm", help=t("alias.rm"))(contents_delete)
+    app.command("ls", help=t("alias.ls"))(contents_get)
+    app.command("up", help=t("alias.up"))(upload)
+    app.command("me", help=t("alias.me"))(whoami)
+
+    # Group aliases reuse the same Typer instance, so subcommands stay in step.
+    app.add_typer(account_app, name="acc", help=t("alias.acc"))
+    app.add_typer(directlinks_app, name="dl", help=t("alias.dl"))
+
+    # Hidden subcommand aliases: out of the help panels, but the completion
+    # spec and the "Did you mean" suggestions still know them.
+    contents_app.command("ls", hidden=True, help=t("alias.contents.ls"))(contents_get)
+    contents_app.command("rm", hidden=True, help=t("alias.contents.rm"))(
+        contents_delete
+    )
+    contents_app.command("cp", hidden=True, help=t("alias.contents.cp"))(contents_copy)
+    contents_app.command("mv", hidden=True, help=t("alias.contents.mv"))(contents_move)
+    directlinks_app.command("rm", hidden=True, help=t("alias.directlinks.rm"))(
+        directlinks_delete
+    )
+    return app
+
+
+app = build_app()
 
 
 # ---------------- usage spec ----------------
 
 
 def usage_spec() -> str:
-    spec = _RICH_MARKUP.sub("", generate(app, BIN_NAME))
+    # The committed spec is language-independent: pin English so a machine
+    # whose locale is Indonesian still generates byte-identical output.
+    with i18n.using_language(i18n.DEFAULT_LANGUAGE):
+        spec = _RICH_MARKUP.sub("", generate(build_app(), BIN_NAME))
     # Patch known typer_usage gaps here so the committed spec stays exactly
     # reproducible via `uv run gofile-cli --usage-spec` (CI diffs this output):
     # 1. It emits the boolean default of the --version option as the spec
@@ -1067,6 +1087,18 @@ def _known_commands() -> set[str]:
 KNOWN_COMMANDS = _known_commands()
 
 
+def _scan_language(argv: list[str]) -> str | None:
+    """Read --lang before the app is built, so help text is already in it."""
+    for index, argument in enumerate(argv):
+        if argument == "--":
+            break
+        if argument == "--lang":
+            return argv[index + 1] if index + 1 < len(argv) else None
+        if argument.startswith("--lang="):
+            return argument.split("=", 1)[1]
+    return None
+
+
 def main() -> None:
     for argument in sys.argv[1:]:
         if argument == "--":
@@ -1075,6 +1107,11 @@ def main() -> None:
             print(usage_spec())
             raise SystemExit(0)
     args = sys.argv[1:]
+    try:
+        i18n.set_language(i18n.resolve_language(_scan_language(args)))
+    except i18n.UnknownLanguage as exc:
+        typer.echo(_unknown_language(exc.lang), err=True)
+        raise SystemExit(2) from None
     if (
         args
         and not args[0].startswith("-")
@@ -1082,7 +1119,7 @@ def main() -> None:
         and Path(args[0]).exists()
     ):
         sys.argv = [sys.argv[0], "upload", *args]
-    app()
+    build_app()()
 
 
 if __name__ == "__main__":

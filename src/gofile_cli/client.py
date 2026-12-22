@@ -14,6 +14,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .i18n import t
+
 API_BASE = "https://api.gofile.io"
 UPLOAD_HOST = "upload.gofile.io"
 
@@ -72,7 +74,7 @@ def _read_payload(resp) -> dict[str, Any]:
             http,
         ) from exc
     if not isinstance(payload, dict):
-        raise GofileError("error-parse", "response was not a JSON object", http)
+        raise GofileError("error-parse", t("client.not_json_object"), http)
     status = payload.get("status")
     if status != "ok":
         raise GofileError(status or "error", payload.get("message"), http)
@@ -135,7 +137,7 @@ def _from_transport(
     if isinstance(exc, urllib.error.URLError):
         return GofileError("error-network", str(exc.reason))
     if isinstance(exc, TimeoutError):
-        return GofileError("error-timeout", str(exc) or "request timed out")
+        return GofileError("error-timeout", str(exc) or t("client.timed_out"))
     return GofileError("error-network", str(exc))
 
 
@@ -486,7 +488,7 @@ def upload_host(region: str | None = None) -> str:
         known = ", ".join(["auto", *UPLOAD_REGIONS])
         raise GofileError(
             "error-region",
-            f"unknown upload region {region!r} (choose {known})",
+            t("client.unknown_region", region=repr(region), known=known),
         )
     return host
 
@@ -602,7 +604,7 @@ def upload_file(
 ) -> Any:
     path = Path(path)
     if not path.is_file():
-        raise GofileError("error-file", f"not a file: {path}")
+        raise GofileError("error-file", t("client.not_a_file", path=path))
     # Reject a bad region before opening the file.
     host = upload_host(region)
     boundary = "----gofile" + uuid.uuid4().hex

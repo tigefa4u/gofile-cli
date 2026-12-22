@@ -20,8 +20,13 @@ from unittest import mock
 from typer.testing import CliRunner
 
 import gofile_cli
-from gofile_cli import auth, cli, client
+from gofile_cli import auth, cli, client, i18n
 from gofile_cli.cli import usage_spec
+
+# Pin the message language so English assertions never depend on the host
+# locale (a developer with LANG=id_ID.UTF-8 would otherwise get Indonesian
+# output). LanguageTests overrides this per test.
+os.environ["GOFILE_LANG"] = "en"
 
 
 class UsageSpecTests(unittest.TestCase):
@@ -327,6 +332,134 @@ class HelpAndAliasTests(unittest.TestCase):
         self.assertNotIn("Alias for 'get'.", contents_help)
         links_help = _help_text(self._run(["directlinks", "--help"]))
         self.assertNotIn("Alias for 'delete'.", links_help)
+
+
+class LanguageTests(unittest.TestCase):
+    """English (default) and Indonesian catalogs, plus --lang selection."""
+
+    def setUp(self) -> None:
+        self.runner = CliRunner()
+        self.addCleanup(i18n.set_language, i18n.DEFAULT_LANGUAGE)
+
+    def _run(self, argv: list[str]):
+        with (
+            mock.patch.dict(
+                "gofile_cli.auth.os.environ",
+                {"GOFILE_API_TOKEN": "real-token", "GOFILE_LANG": "en"},
+                clear=True,
+            ),
+            mock.patch("gofile_cli.auth._dotenv_token", return_value=None),
+        ):
+            return self.runner.invoke(cli.app, argv)
+
+    def test_catalogs_share_keys_and_placeholders(self) -> None:
+        english = i18n.CATALOGS["en"]
+        indonesian = i18n.CATALOGS["id"]
+        self.assertEqual(set(english), set(indonesian))
+        for key, template in english.items():
+            with self.subTest(key=key):
+                self.assertTrue(indonesian[key].strip(), f"{key} is empty in id")
+                self.assertEqual(
+                    set(re.findall(r"\{(\w+)\}", template)),
+                    set(re.findall(r"\{(\w+)\}", indonesian[key])),
+                )
+
+    def test_default_language_is_english(self) -> None:
+        with mock.patch.dict("gofile_cli.i18n.os.environ", {}, clear=True):
+            self.assertEqual(i18n.resolve_language(), "en")
+
+    def test_language_precedence(self) -> None:
+        with mock.patch.dict(
+            "gofile_cli.i18n.os.environ",
+            {"GOFILE_LANG": "en", "LANG": "id_ID.UTF-8"},
+            clear=True,
+        ):
+            self.assertEqual(i18n.resolve_language(), "en")
+            self.assertEqual(i18n.resolve_language("id"), "id")
+        with mock.patch.dict(
+            "gofile_cli.i18n.os.environ", {"LANG": "id_ID.UTF-8"}, clear=True
+        ):
+            self.assertEqual(i18n.resolve_language(), "id")
+
+    def test_unsupported_locale_falls_back_to_english(self) -> None:
+        with mock.patch.dict(
+            "gofile_cli.i18n.os.environ", {"LANG": "fr_FR.UTF-8"}, clear=True
+        ):
+            self.assertEqual(i18n.resolve_language(), "en")
+
+    def test_unknown_explicit_language_is_rejected(self) -> None:
+        with (
+            mock.patch.dict("gofile_cli.i18n.os.environ", {}, clear=True),
+            self.assertRaises(i18n.UnknownLanguage),
+        ):
+            i18n.resolve_language("fr")
+
+    def test_unknown_lang_flag_is_rejected_with_a_choice_list(self) -> None:
+        result = self._run(["--lang", "fr", "whoami"])
+        self.assertEqual(result.exit_code, 2)
+        self.assertIn("unknown language 'fr'", _captured(result))
+        self.assertIn("en, id", _captured(result))
+
+    def test_missing_translation_falls_back_to_english(self) -> None:
+        with (
+            mock.patch.dict(i18n.CATALOGS["id"], {}, clear=True),
+            i18n.using_language("id"),
+        ):
+            self.assertEqual(
+                i18n.t("cmd.upload.help"),
+                "Upload one or more files or folders to Gofile.",
+            )
+
+    def test_lang_flag_translates_runtime_messages(self) -> None:
+        result = self._run(["--lang", "id", "contents", "delete", "cid"])
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("Menolak tanpa --yes.", _captured(result))
+
+    def test_gofile_lang_env_translates_runtime_messages(self) -> None:
+        with (
+            mock.patch.dict(
+                "gofile_cli.auth.os.environ", {"GOFILE_LANG": "id"}, clear=True
+            ),
+            mock.patch("gofile_cli.auth._dotenv_token", return_value=None),
+        ):
+            result = self.runner.invoke(cli.app, ["contents", "delete", "cid"])
+        self.assertIn("Menolak tanpa --yes.", _captured(result))
+
+    def test_error_hint_is_translated(self) -> None:
+        with (
+            i18n.using_language("id"),
+            mock.patch("typer.echo") as echo,
+        ):
+            cli._fail(client.GofileError("error-owner"))
+        line = echo.call_args.args[0]
+        self.assertIn("error-owner", line)
+        self.assertIn("konten milik akun lain", line)
+
+    def test_help_panel_is_translated(self) -> None:
+        with i18n.using_language("id"):
+            app = cli.build_app()
+            result = self.runner.invoke(app, ["--help"])
+        self.assertEqual(result.exit_code, 0, _captured(result))
+        text = _help_text(result)
+        self.assertIn("Kelola file dan folder di Gofile", text)
+        self.assertIn("Kelola akun Gofile.", text)
+        self.assertNotIn("Manage files and folders on", text)
+
+    def test_usage_spec_stays_english_under_indonesian(self) -> None:
+        with i18n.using_language("id"):
+            spec = cli.usage_spec()
+        self.assertNotIn("Kelola", spec)
+        self.assertIn(
+            'cmd upload help="Upload one or more files or folders to Gofile."', spec
+        )
+
+    def test_client_messages_are_translated(self) -> None:
+        with (
+            i18n.using_language("id"),
+            self.assertRaises(client.GofileError) as caught,
+        ):
+            client.upload_host("nowhere")
+        self.assertIn("region unggah tidak dikenal", str(caught.exception))
 
 
 class _Body:

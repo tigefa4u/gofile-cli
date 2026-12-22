@@ -76,6 +76,24 @@ Rate limits always say to back off; when the response happens to carry a numeric
 `Retry-After` header, the delay is included too (the API docs only promise
 "back off and retry", so treat the seconds as best-effort).
 
+## Language
+
+The CLI speaks English (default) and Indonesian. Pick one with `--lang`, the
+`GOFILE_LANG` environment variable, or your system locale (`LC_ALL` /
+`LC_MESSAGES` / `LANG`, e.g. `LANG=id_ID.UTF-8`):
+
+```bash
+gofile-cli --lang id --help
+GOFILE_LANG=id gofile-cli whoami
+gofile-cli --lang id contents delete <uuid>   # Menolak tanpa --yes.
+```
+
+Precedence is `--lang` → `$GOFILE_LANG` → locale → English; an unsupported
+language falls back to English and an unknown `--lang` is rejected. Messages
+are plain dicts in `src/gofile_cli/locales/en.py` and `id.py` — a new string
+needs a key in both, which a parity test enforces. The generated usage spec
+is always English, so `--usage-spec` output does not depend on the locale.
+
 ## Development
 
 Tooling ownership: mise pins `python`/`uv` and runs tasks, uv owns `.venv` and

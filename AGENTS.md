@@ -9,7 +9,8 @@
 - Lint spec: `mise run lint:usage`
 
 ## Structure
-- Source: `src/gofile_cli/` (`client.py` API client, `cli.py` Typer app).
+- Source: `src/gofile_cli/` (`client.py` API client, `cli.py` Typer app, `i18n.py` language selection, `locales/en.py` + `locales/id.py` message catalogs).
+- i18n: every user-facing string goes through `i18n.t("key")`; both catalogs must carry the same keys and `{placeholders}` (`LanguageTests` enforces it). Command help is baked when the app is built, so `cli.build_app()` creates a fresh app in the active language and `main()` scans `--lang` before calling it. `usage_spec()` pins English so the committed spec stays locale-independent; tests pin `GOFILE_LANG=en` at import.
 - `--usage-spec` is handled in `main()` before Typer parsing.
 - Default upload shortcut: a first arg that is an existing file/folder and not a known subcommand is rewritten to `upload`.
 - `help` is a real command (`gofile-cli help [command path]`), and every group accepts `-h`. Mistyped commands get Typer's `suggest_commands` hint, which is why `help` exists as a command (`hlp` → "Did you mean 'help'?").

@@ -7,6 +7,9 @@ long_about "Manage files and folders on Gofile from the command line."
 flag "-t --token" help="Gofile account token. Also $GOFILE_API_TOKEN or a .env file." {
     arg <TOKEN>
 }
+flag --lang help="Output language (en, id). Also $GOFILE_LANG or the system locale." {
+    arg <LANG>
+}
 cmd help help="Show help for the CLI or for a command path." {
     arg "…" help="Command path, e.g. 'contents get'. Omit for the CLI." required=#false var=#true
 }
