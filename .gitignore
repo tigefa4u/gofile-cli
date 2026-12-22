@@ -18,3 +18,6 @@ fnox.local.toml
 
 # Coding-agent local config (OAuth client ids, model routing)
 .omp/
+
+# Gofile API
+!docs/Gofile-API.png
