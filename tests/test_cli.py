@@ -858,6 +858,38 @@ class ErrorStatusHintTests(unittest.TestCase):
             self._failed_with(client.GofileError("error-parse")), "Error: error-parse"
         )
 
+    def test_unknown_status_on_a_500_is_not_decorated(self) -> None:
+        self.assertEqual(
+            self._failed_with(client.GofileError("error-somethingNew", http=500)),
+            "Error: error-somethingNew",
+        )
+
+    def test_parameter_validation_status_gets_the_documented_meaning(self) -> None:
+        # The docs' error-field row: a 400 whose status names the parameter
+        # that failed validation (error-contentsId, error-tags, ...).
+        for status in (
+            "error-parentFolderId",
+            "error-contentId",
+            "error-contentsId",
+            "error-tags",
+            "error-expire",
+        ):
+            with self.subTest(status=status):
+                line = self._failed_with(client.GofileError(status, http=400))
+                self.assertIn(status, line)
+                self.assertIn("a parameter failed validation", line)
+
+    def test_parameter_validation_status_without_http_400_stays_plain(self) -> None:
+        self.assertEqual(
+            self._failed_with(client.GofileError("error-tags")), "Error: error-tags"
+        )
+
+    def test_client_status_keeps_no_api_meaning_on_a_400(self) -> None:
+        self.assertEqual(
+            self._failed_with(client.GofileError("error-http", "boom", 400)),
+            "Error: error-http: boom",
+        )
+
     def test_rate_limit_hint_is_not_appended_twice(self) -> None:
         exc = client.GofileError(
             "error-rateLimit", "rate limit exceeded; back off and retry 30s"

@@ -83,17 +83,48 @@ _ERROR_HINTS = {
     "error-field": "a parameter failed validation",
 }
 
+# Raised by this client, never by the API, so they must never be decorated
+# with an API meaning even when the HTTP code happens to be 400.
+_CLIENT_STATUSES = frozenset(
+    {
+        "error-parse",
+        "error-http",
+        "error-network",
+        "error-timeout",
+        "error-file",
+        "error-region",
+    }
+)
+
+# The docs: `error-field` (HTTP 400) means "A parameter failed validation —
+# the status names it (`error-contentsId`, `error-tags`, ...)". The API sends
+# one such status per offending parameter, so the whole family shares the
+# documented meaning while the status still names the parameter itself.
+_VALIDATION_HINT = "a parameter failed validation"
+_VALIDATION_HTTP = 400
+
 
 def _fail(exc: Exception) -> typer.Exit:
     msg = str(exc)
     status = getattr(exc, "status", None)
     retry_after = getattr(exc, "retry_after", None)
     hint = _ERROR_HINTS.get(status)
+    http = getattr(exc, "http", None)
+    # A 400 whose status names a parameter (error-parentFolderId, error-tags,
+    # error-expire, ...) is the documented error-field family. Unknown statuses
+    # stay undecorated otherwise, and our own client-side statuses never gain
+    # an API meaning.
+    if (
+        hint is None
+        and http == _VALIDATION_HTTP
+        and status
+        and status.startswith("error-")
+        and status not in _CLIENT_STATUSES
+    ):
+        hint = _VALIDATION_HINT
     # An HTML/proxy 429 has no JSON status but is still a rate limit; HTTP
     # 429 is the one place where the code, not the envelope, is authoritative.
-    if status == "error-rateLimit" or (
-        status not in _ERROR_HINTS and getattr(exc, "http", None) == 429
-    ):
+    if status == "error-rateLimit" or (status not in _ERROR_HINTS and http == 429):
         wait = f" after {retry_after:g}s" if retry_after is not None else ""
         hint = f"rate limit exceeded; back off and retry{wait}"
     # The API sometimes says the same thing in its own message, so match on the
