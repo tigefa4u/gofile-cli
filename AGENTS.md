@@ -12,6 +12,8 @@
 - Source: `src/gofile_cli/` (`client.py` API client, `cli.py` Typer app).
 - `--usage-spec` is handled in `main()` before Typer parsing.
 - Default upload shortcut: a first arg that is an existing file/folder and not a known subcommand is rewritten to `upload`.
+- `help` is a real command (`gofile-cli help [command path]`), and every group accepts `-h`. Mistyped commands get Typer's `suggest_commands` hint, which is why `help` exists as a command (`hlp` → "Did you mean 'help'?").
+- Aliases: visible top-level ones are registered with `app.command(name, help=...)(callback)` (`mkdir`, `rm`, `ls`, `up`, `me`) or `app.add_typer(instance, name=...)` (`acc`, `dl`); hidden subcommand aliases (`contents ls|rm|cp|mv`, `directlinks rm`) use `hidden=True`. Hidden commands are skipped by `typer_usage`, so they stay out of `gofile.usage.kdl`.
 
 ## Auth
 - Token resolution: `--token` → `$GOFILE_API_TOKEN`/`$GOFILE_TOKEN` → first `.env` in `./`, `~/.config/gofile/`, `~/.gofile/` (keys `GOFILE_API_TOKEN`, `GOFILE_TOKEN`, or `GOFILER_API_TOKEN`; that last key is only read from `.env` files, never from the environment).

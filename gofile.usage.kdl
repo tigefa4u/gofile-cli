@@ -7,6 +7,9 @@ long_about "Manage files and folders on Gofile from the command line."
 flag "-t --token" help="Gofile account token. Also $GOFILE_API_TOKEN or a .env file." {
     arg <TOKEN>
 }
+cmd help help="Show help for the CLI or for a command path." {
+    arg "…" help="Command path, e.g. 'contents get'. Omit for the CLI." required=#false var=#true
+}
 cmd upload help="Upload one or more files or folders to Gofile." {
     flag "-f --folder-id" help="Destination folder UUID. Omit to create a new public folder at account root." {
         arg <FOLDER_ID>
@@ -57,6 +60,21 @@ cmd ls help="Alias for 'contents get'." {
     }
     arg <content_id> help="Folder/file UUID or share code."
 }
+cmd up help="Alias for 'upload'." {
+    flag "-f --folder-id" help="Destination folder UUID. Omit to create a new public folder at account root." {
+        arg <FOLDER_ID>
+    }
+    flag "-r --recursive" help="Upload files in subfolders too."
+    flag --region help="Upload region (auto, eu-par, na-phx, na-nyc, ap-sgp, ap-hkg, ap-tyo, ap-syd, sa-sao). Default is the closest region." {
+        arg <REGION>
+    }
+    flag --guest help="Upload without an account. Prints the new guest token and reuses it for every file in the batch. Refuses when a token is set."
+    flag --timeout help="Request timeout in seconds." default="120.0" {
+        arg <TIMEOUT>
+    }
+    arg <paths>… help="File(s) or folder(s) to upload." var=#true
+}
+cmd me help="Alias for 'whoami'."
 cmd account subcommand_required=#true help="Manage Gofile accounts." {
     cmd create help="Create a Gofile account (guest if no email)." {
         flag "-e --email" help="Email for a standard, recoverable account. Omit for a guest account." {
@@ -167,6 +185,69 @@ cmd contents subcommand_required=#true help="Manage files and folders." {
     }
 }
 cmd directlinks subcommand_required=#true help="Manage direct links (Premium)." {
+    cmd create help="Create a direct link (Premium).\n\nA content can carry at most 100 direct links, each with its own restrictions." {
+        flag --expire help="Expiry Unix timestamp. Omit for never." {
+            arg <EXPIRE>
+        }
+        flag --ip help="Allowed IPv4 (repeatable)." var=#true {
+            arg <IP>
+        }
+        flag --domain-allowed help="Allowed referring domain (repeatable)." var=#true {
+            arg <DOMAIN_ALLOWED>
+        }
+        flag --domain-blocked help="Blocked referring domain (repeatable)." var=#true {
+            arg <DOMAIN_BLOCKED>
+        }
+        flag --auth help="HTTP basic auth 'user:pass' (repeatable)." var=#true {
+            arg <AUTH>
+        }
+        arg <content_id> help="Content UUID."
+    }
+    cmd update help="Update a direct link (Premium). Omitted fields keep their current value." {
+        flag --expire help="New expiry Unix timestamp; 4102444800 = never." {
+            arg <EXPIRE>
+        }
+        flag --ip help="Replacement IPv4 allowlist (repeatable)." var=#true {
+            arg <IP>
+        }
+        flag --domain-allowed help="Replacement allowed domains (repeatable)." var=#true {
+            arg <DOMAIN_ALLOWED>
+        }
+        flag --domain-blocked help="Replacement blocked domains (repeatable)." var=#true {
+            arg <DOMAIN_BLOCKED>
+        }
+        flag --auth help="Replacement 'user:pass' pairs (repeatable)." var=#true {
+            arg <AUTH>
+        }
+        flag --clear-ips help="Remove IP allowlist."
+        flag --clear-domains-allowed help="Remove allowed domains."
+        flag --clear-domains-blocked help="Remove blocked domains."
+        flag --clear-auth help="Remove auth."
+        arg <content_id> help="Content UUID."
+        arg <direct_link_id> help="Direct link UUID."
+    }
+    cmd delete help="Delete a direct link (Premium)." {
+        flag "-y --yes" help="Confirm deletion."
+        arg <content_id> help="Content UUID."
+        arg <direct_link_id> help="Direct link UUID."
+    }
+}
+cmd acc subcommand_required=#true help="Alias for 'account'." {
+    cmd create help="Create a Gofile account (guest if no email)." {
+        flag "-e --email" help="Email for a standard, recoverable account. Omit for a guest account." {
+            arg <EMAIL>
+        }
+    }
+    cmd getid help="Resolve the account behind the current token."
+    cmd show help="Show full account details." {
+        arg "[account_id]" help="Account UUID. Omit to resolve from token." required=#false
+    }
+    cmd reset-token help="Invalidate the current token and email a new one (never for guests)." {
+        flag "-y --yes" help="Confirm token reset."
+        arg <account_id> help="Account UUID."
+    }
+}
+cmd dl subcommand_required=#true help="Alias for 'directlinks'." {
     cmd create help="Create a direct link (Premium).\n\nA content can carry at most 100 direct links, each with its own restrictions." {
         flag --expire help="Expiry Unix timestamp. Omit for never." {
             arg <EXPIRE>

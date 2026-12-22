@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import importlib.metadata
 import json
 import re
@@ -33,15 +34,25 @@ except importlib.metadata.PackageNotFoundError:  # pragma: no cover - not instal
 
 _RICH_MARKUP = re.compile(r"\[(?:/?[a-z][a-z ]*|/?)\]")
 
+# -h is what half the world types first; every group accepts it.
+_HELP_OPTIONS = {"help_option_names": ["-h", "--help"]}
+
 app = typer.Typer(
     no_args_is_help=True,
     help="Manage files and folders on [blue]Gofile[/blue] from the command line.",
     add_completion=True,
+    context_settings=_HELP_OPTIONS,
 )
 
-account_app = typer.Typer(help="Manage Gofile accounts.")
-contents_app = typer.Typer(help="Manage files and folders.")
-directlinks_app = typer.Typer(help="Manage direct links (Premium).")
+account_app = typer.Typer(
+    help="Manage Gofile accounts.", context_settings=_HELP_OPTIONS
+)
+contents_app = typer.Typer(
+    help="Manage files and folders.", context_settings=_HELP_OPTIONS
+)
+directlinks_app = typer.Typer(
+    help="Manage direct links (Premium).", context_settings=_HELP_OPTIONS
+)
 app.add_typer(account_app, name="account")
 app.add_typer(contents_app, name="contents")
 app.add_typer(directlinks_app, name="directlinks")
@@ -350,6 +361,48 @@ def _callback(
 ):
     ctx.ensure_object(dict)
     ctx.obj = {"token": resolve_token(token)}
+
+
+# ---------------- help ----------------
+
+
+def _suggest(name: str, target: Any) -> str:
+    """Return " Did you mean 'x'?" for close command names, or "".
+
+    Mirrors the wording Typer uses for a mistyped command, so `help foo` and
+    `foo` fail the same way.
+    """
+    available = sorted(getattr(target, "commands", {}) or {})
+    matches = difflib.get_close_matches(name, available)
+    if not matches:
+        return ""
+    return f" Did you mean {', '.join(map(repr, matches))}?"
+
+
+@app.command("help", help="Show help for the CLI or for a command path.")
+def help_command(
+    ctx: typer.Context,
+    command: Annotated[
+        list[str] | None,
+        typer.Argument(help="Command path, e.g. 'contents get'. Omit for the CLI."),
+    ] = None,
+):
+    """Show help for the CLI or for a command path."""
+    current = ctx.find_root()
+    target = current.command
+    for name in command or []:
+        get_command = getattr(target, "get_command", None)
+        sub = get_command(current, name) if get_command else None
+        if sub is None:
+            typer.echo(
+                f"Error: No such command {name!r}.{_suggest(name, target)}", err=True
+            )
+            raise typer.Exit(code=2)
+        # Each hop needs its own context so the help header reads
+        # "gofile-cli contents get" instead of just the top-level name.
+        current = typer.Context(sub, info_name=name, parent=current)
+        target = sub
+    typer.echo(current.get_help())
 
 
 # ---------------- top-level: upload ----------------
@@ -948,6 +1001,22 @@ def whoami(ctx: typer.Context):
 app.command("mkdir", help="Alias for 'contents create-folder'.")(contents_create_folder)
 app.command("rm", help="Alias for 'contents delete'.")(contents_delete)
 app.command("ls", help="Alias for 'contents get'.")(contents_get)
+app.command("up", help="Alias for 'upload'.")(upload)
+app.command("me", help="Alias for 'whoami'.")(whoami)
+
+# Group aliases reuse the same Typer instance, so subcommands stay in step.
+app.add_typer(account_app, name="acc", help="Alias for 'account'.")
+app.add_typer(directlinks_app, name="dl", help="Alias for 'directlinks'.")
+
+# Hidden subcommand aliases: out of the help panels, but the completion spec
+# and the "Did you mean" suggestions still know them.
+contents_app.command("ls", hidden=True, help="Alias for 'get'.")(contents_get)
+contents_app.command("rm", hidden=True, help="Alias for 'delete'.")(contents_delete)
+contents_app.command("cp", hidden=True, help="Alias for 'copy'.")(contents_copy)
+contents_app.command("mv", hidden=True, help="Alias for 'move'.")(contents_move)
+directlinks_app.command("rm", hidden=True, help="Alias for 'delete'.")(
+    directlinks_delete
+)
 
 
 # ---------------- usage spec ----------------

@@ -28,6 +28,22 @@ gofile-cli --usage-spec                               # print usage spec
 gofile-cli --version                                  # print version
 ```
 
+Help works three ways: `gofile-cli --help` / `-h`, the `help` command
+(`gofile-cli help` or `gofile-cli help contents get` for a nested command), and a
+suggestion when a command is mistyped:
+
+```text
+$ gofile-cli hlp
+No such command 'hlp'. Did you mean 'help'?
+
+$ gofile-cli help contents uptade
+Error: No such command 'uptade'. Did you mean 'update'?
+```
+
+Short aliases: `up` (upload), `me` (whoami), `acc` (account), `dl` (directlinks),
+the existing `mkdir` / `rm` / `ls` for `contents create-folder` / `delete` / `get`,
+and `contents ls|rm|cp|mv` plus `directlinks rm` for the grouped commands.
+
 ## Authentication
 
 Token resolution order:

@@ -214,6 +214,120 @@ class KnownCommandsTests(unittest.TestCase):
         # A file named like a command must not be rewritten to `upload`.
         self.assertIn("upload", cli.KNOWN_COMMANDS)
 
+    def test_aliases_and_help_are_known_commands(self) -> None:
+        for name in ("help", "up", "me", "acc", "dl"):
+            with self.subTest(name=name):
+                self.assertIn(name, cli.KNOWN_COMMANDS)
+
+
+class HelpAndAliasTests(unittest.TestCase):
+    """`help`, `-h`, aliases and the "Did you mean" hint."""
+
+    def setUp(self) -> None:
+        self.runner = CliRunner()
+
+    def _run(self, argv: list[str]):
+        with (
+            mock.patch.dict(
+                "gofile_cli.auth.os.environ",
+                {"GOFILE_API_TOKEN": "real-token"},
+                clear=True,
+            ),
+            mock.patch("gofile_cli.auth._dotenv_token", return_value=None),
+        ):
+            return self.runner.invoke(cli.app, argv)
+
+    def test_help_command_prints_the_main_help(self) -> None:
+        result = self._run(["help"])
+        self.assertEqual(result.exit_code, 0, _captured(result))
+        text = _help_text(result)
+        self.assertIn("Usage:", text)
+        self.assertIn("upload", text)
+
+    def test_help_command_resolves_a_nested_path(self) -> None:
+        result = self._run(["help", "contents", "get"])
+        self.assertEqual(result.exit_code, 0, _captured(result))
+        text = _help_text(result)
+        self.assertIn("contents get [OPTIONS]", text)
+        self.assertIn("--maxdepth", text)
+
+    def test_help_command_suggests_a_close_command(self) -> None:
+        result = self._run(["help", "contents", "uptade"])
+        self.assertEqual(result.exit_code, 2)
+        self.assertIn("Did you mean 'update'?", _captured(result))
+
+    def test_help_command_without_a_match_stays_plain(self) -> None:
+        result = self._run(["help", "zzzz"])
+        self.assertEqual(result.exit_code, 2)
+        self.assertIn("No such command 'zzzz'", _captured(result))
+        self.assertNotIn("Did you mean", _captured(result))
+
+    def test_mistyped_help_suggests_the_help_command(self) -> None:
+        result = self._run(["hlp"])
+        self.assertEqual(result.exit_code, 2)
+        self.assertIn("Did you mean 'help'?", _captured(result))
+
+    def test_dash_h_works_on_every_level(self) -> None:
+        for argv in (
+            ["-h"],
+            ["contents", "-h"],
+            ["dl", "-h"],
+            ["contents", "get", "-h"],
+        ):
+            with self.subTest(argv=argv):
+                result = self._run(argv)
+                self.assertEqual(result.exit_code, 0, _captured(result))
+                self.assertIn("Usage:", _help_text(result))
+
+    def test_visible_aliases_keep_the_original_flags(self) -> None:
+        cases = {
+            ("up", "--folder-id"): ["up", "--help"],
+            ("me", "Alias for 'whoami'."): ["me", "--help"],
+            ("dl", "create"): ["dl", "--help"],
+            ("acc", "getid"): ["acc", "--help"],
+        }
+        for (alias, needle), argv in cases.items():
+            with self.subTest(alias=alias):
+                result = self._run(argv)
+                self.assertEqual(result.exit_code, 0, _captured(result))
+                self.assertIn(needle, _help_text(result))
+
+    def test_alias_group_dispatches_to_the_client(self) -> None:
+        with mock.patch(
+            "gofile_cli.client.create_direct_link", return_value={"id": "dl1"}
+        ) as create:
+            result = self._run(["dl", "create", "cid", "--ip", "1.2.3.4"])
+        self.assertEqual(result.exit_code, 0, _captured(result))
+        create.assert_called_once_with(
+            "cid",
+            expire_time=None,
+            source_ips_allowed=["1.2.3.4"],
+            domains_allowed=None,
+            domains_blocked=None,
+            auth=None,
+            token="real-token",
+        )
+
+    def test_hidden_subcommand_aliases_work(self) -> None:
+        cases = {
+            ("contents", "ls"): "--password",
+            ("contents", "rm"): "--yes",
+            ("contents", "cp"): "--to",
+            ("contents", "mv"): "--to",
+            ("directlinks", "rm"): "--yes",
+        }
+        for (group, alias), needle in cases.items():
+            with self.subTest(group=group, alias=alias):
+                result = self._run([group, alias, "--help"])
+                self.assertEqual(result.exit_code, 0, _captured(result))
+                self.assertIn(needle, _help_text(result))
+
+    def test_hidden_aliases_stay_out_of_the_help_panel(self) -> None:
+        contents_help = _help_text(self._run(["contents", "--help"]))
+        self.assertNotIn("Alias for 'get'.", contents_help)
+        links_help = _help_text(self._run(["directlinks", "--help"]))
+        self.assertNotIn("Alias for 'delete'.", links_help)
+
 
 class _Body:
     def __init__(self, raw: bytes, status: int = 200) -> None:
