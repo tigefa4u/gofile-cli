@@ -20,11 +20,11 @@ Uploaded files are summarized in a table (name, size, download page, parent fold
 
 Product film (48 s, 2560x1440, English narration and captions):
 
-```text
-/home/sugeng/Projects/Github/bloodshot/target/gofile_cli.mp4
-```
+<video controls src="docs/gofile_cli.mp4" width="100%">
+  <a href="docs/gofile_cli.mp4">Watch the presentation film (MP4, 4.7 MB)</a>
+</video>
 
-See [docs/PRESENTATION.md](docs/PRESENTATION.md) for the scene breakdown, narration script and rebuild steps.
+[Watch or download the film](docs/gofile_cli.mp4) · [Scene breakdown and rebuild steps](docs/PRESENTATION.md)
 
 ## Common commands
 

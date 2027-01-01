@@ -11,6 +11,8 @@ repos:
       - id: check-yaml
       - id: check-toml
       - id: check-added-large-files
+        # docs/gofile_cli.mp4 is the 4.7 MB presentation film, kept in the repo on purpose.
+        exclude: ^docs/gofile_cli\.mp4$
       - id: check-merge-conflict
       - id: mixed-line-ending
         args: [--fix=lf]

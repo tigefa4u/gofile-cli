@@ -4,9 +4,9 @@ A 48-second product film for gofile-cli 1.2.0, rendered with
 [Bloodshot](https://github.com/anomalyco/bloodshot) at 2560x1440, 30 fps, with
 English voice narration, word-by-word captions and a sparse cue bed.
 
-- **Film:** `/home/sugeng/Projects/Github/bloodshot/target/gofile_cli.mp4`
+- **Film:** [`docs/gofile_cli.mp4`](gofile_cli.mp4) (source render at `~/Projects/Github/bloodshot/target/gofile_cli.mp4`)
 - **Source:** `~/Projects/Github/bloodshot/src/examples/flagship/gofile_cli.blood`
-- **Format:** MP4, H.264 2560x1440 @ 30 fps, AAC 48 kHz stereo, 48.0 s
+- **Format:** MP4, H.264 2560x1440 @ 30 fps, AAC 48 kHz stereo, 48.0 s, 4.7 MB
 
 ## Scenes
 
