@@ -24,6 +24,8 @@ Product film (48 s, 2560x1440, English narration and captions):
 /home/sugeng/Projects/Github/bloodshot/target/gofile_cli.mp4
 ```
 
+See [docs/PRESENTATION.md](docs/PRESENTATION.md) for the scene breakdown, narration script and rebuild steps.
+
 ## Common commands
 
 ```bash
