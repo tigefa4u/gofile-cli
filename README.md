@@ -16,6 +16,14 @@ gofile-cli upload file.txt --folder-id <uuid>
 
 Uploaded files are summarized in a table (name, size, download page, parent folder). Status and errors go to stderr; commands exit 0 on success and 1 on failure (including refusals without `--yes`).
 
+## Presentation
+
+Product film (48 s, 2560x1440, English narration and captions):
+
+```text
+/home/sugeng/Projects/Github/bloodshot/target/gofile_cli.mp4
+```
+
 ## Common commands
 
 ```bash
