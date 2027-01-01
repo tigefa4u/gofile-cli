@@ -20,11 +20,9 @@ Uploaded files are summarized in a table (name, size, download page, parent fold
 
 Product film (48 s, 2560x1440, English narration and captions):
 
-<video controls src="docs/gofile_cli.mp4" width="100%">
-  <a href="docs/gofile_cli.mp4">Watch the presentation film (MP4, 4.7 MB)</a>
-</video>
+https://github.com/user-attachments/assets/2a5ecea3-57e3-4a58-87fa-ca095bc48ffe
 
-[Watch or download the film](docs/gofile_cli.mp4) · [Scene breakdown and rebuild steps](docs/PRESENTATION.md)
+[Scene breakdown and rebuild steps](docs/PRESENTATION.md)
 
 ## Common commands
 
